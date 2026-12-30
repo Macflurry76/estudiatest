@@ -23,9 +23,9 @@ services:
     mem_limit: 512m
     pids_limit: 128
     ports:
-      # Accede en red local: http://IP_SYNOLOGY:8085
+      # Accede en red local: http://IP_SYNOLOGY:8765 (puedes cambiarlo con la variable APP_PORT en Portainer)
       # Para móvil + Face ID: enlaza este puerto mediante Proxy Inverso HTTPS de Synology o Tailscale
-      - "8085:8080"
+      - "${APP_PORT:-8765}:8080"
     environment:
       - TZ=Europe/Madrid
       - DATA_DIR=/app/data

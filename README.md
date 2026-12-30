@@ -27,7 +27,7 @@ En tu Synology solo necesitas crear una carpeta en **File Station** y pegar la U
 ### Paso 3: Primer acceso y creación de tu cuenta
 Abre en tu navegador:
 ```
-http://IP_DE_TU_SYNOLOGY:8085
+http://IP_DE_TU_SYNOLOGY:8765
 ```
 En el primer arranque te pedirá crear tu **usuario y contraseña maestra** (mínimo 8 caracteres).
 
@@ -41,7 +41,7 @@ Los navegadores móviles (Safari en iPhone/iPad y Chrome en Android) **exigen co
 2. En **Panel de Control → Seguridad → Certificado**, asegúrate de tener un certificado **Let's Encrypt** válido para tu dominio.
 3. En **Panel de Control → Portal de inicio de sesión → Avanzado → Proxy inverso → Crear**:
    - **Origen**: Protocolo `HTTPS`, Nombre de host `tests.tunombre.synology.me` (o tu dominio), Puerto `443` (o el que prefieras).
-   - **Destino**: Protocolo `HTTP`, Nombre de host `localhost`, Puerto `8085`.
+   - **Destino**: Protocolo `HTTP`, Nombre de host `localhost`, Puerto `8765`.
 4. Abre `https://tests.tunombre.synology.me` en tu iPhone, iPad o Android:
    - Inicia sesión con tu contraseña.
    - Entra en **Ajustes → Seguridad y acceso biométrico** y pulsa **+ Activar Face ID / Touch ID / Huella**.
