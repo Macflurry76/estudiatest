@@ -1,0 +1,47 @@
+# Listo para desplegar directamente desde Portainer -> Stacks -> Add stack -> Repository
+# Compose path por defecto: docker-compose.yml
+# Antes de pulsar "Deploy the stack", crea en Synology File Station la carpeta:
+#   /volume1/docker/estudiatest/data
+# y dale permisos de Lectura/Escritura a "Everyone" (solo a esa carpeta "data").
+
+services:
+  estudiatest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: estudiatest:latest
+    container_name: estudiatest
+    restart: unless-stopped
+    # --- Aislamiento y endurecimiento para Synology NAS ---
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    mem_limit: 512m
+    pids_limit: 128
+    ports:
+      # Accede en red local: http://IP_SYNOLOGY:8085
+      # Para móvil + Face ID: enlaza este puerto mediante Proxy Inverso HTTPS de Synology o Tailscale
+      - "8085:8080"
+    environment:
+      - TZ=Europe/Madrid
+      - DATA_DIR=/app/data
+      # Opcional: puedes predefinir aquí usuario y contraseña inicial (o crearlos en la web al abrirla)
+      # - ADMIN_USERNAME=admin
+      # - ADMIN_PASSWORD=CambiaEstaClaveSegura123!
+      # Opcional: también configurable desde "Ajustes" dentro de la aplicación
+      - AI_PROVIDER=${AI_PROVIDER:-none}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - AI_BASE_URL=${AI_BASE_URL:-http://host.docker.internal:11434}
+    volumes:
+      - /volume1/docker/estudiatest/data:/app/data
+    networks:
+      - estudiatest_net
+
+networks:
+  estudiatest_net:
+    driver: bridge

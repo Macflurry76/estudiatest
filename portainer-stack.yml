@@ -1,0 +1,47 @@
+# Stack endurecido listo para pegar en Portainer (Stacks -> + Add stack -> Web editor)
+# INSTALACIÓN 100% DESDE PORTAINER (SIN SSH):
+#   1. En Portainer -> Images -> "Build a new image" -> pestaña "Upload"
+#      sube: estudiatest-portainer-build.tar  y pon Name: estudiatest:latest -> Build
+#      (O en Portainer -> Images -> "Import" sube: estudiatest-image-amd64.tar.gz)
+#   2. En Synology File Station crea: /volume1/docker/estudiatest/data
+#      (clic derecho en "data" -> Propiedades -> Permisos -> añadir "Everyone": Lectura/Escritura)
+#   3. Pega este YAML en Portainer -> Stacks -> + Add stack -> Deploy the stack.
+
+services:
+  estudiatest:
+    image: estudiatest:latest
+    container_name: estudiatest
+    restart: unless-stopped
+    # --- Aislamiento y endurecimiento para Synology NAS ---
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    mem_limit: 512m
+    pids_limit: 128
+    ports:
+      # Accede en red local: http://IP_SYNOLOGY:8085
+      # Recomendado para móvil + Face ID: enlaza este puerto mediante Proxy Inverso HTTPS de Synology
+      - "8085:8080"
+    environment:
+      - TZ=Europe/Madrid
+      - DATA_DIR=/app/data
+      # Opcional: si defines usuario y contraseña aquí, la cuenta queda creada desde el primer segundo
+      # - ADMIN_USERNAME=admin
+      # - ADMIN_PASSWORD=CambiaEstaClaveSegura123!
+      # Opcional: también configurable desde "Ajustes" en la web
+      - AI_PROVIDER=none
+      - AI_API_KEY=
+      - AI_MODEL=
+      - AI_BASE_URL=http://host.docker.internal:11434
+    volumes:
+      - /volume1/docker/estudiatest/data:/app/data
+    networks:
+      - estudiatest_net
+
+networks:
+  estudiatest_net:
+    driver: bridge

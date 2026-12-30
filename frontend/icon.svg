@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1d4e78"/>
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="none" stroke="#f6f3ec" stroke-opacity="0.18" stroke-width="10"/>
+  <text x="256" y="316" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="220" font-weight="700" fill="#f6f3ec" letter-spacing="-6">ET</text>
+</svg>
