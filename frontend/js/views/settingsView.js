@@ -75,6 +75,9 @@ export async function renderSettingsView(root, navigate) {
             <button type="button" class="btn btn-primary" id="btn-settings-sync-now" ${isOff && !navigator.onLine ? 'disabled' : ''}>
               ${offSt.pendingCount > 0 ? `↻ Sincronizar ahora (${offSt.pendingCount})` : '↓ Actualizar copia offline ahora'}
             </button>
+            <button type="button" class="btn btn-secondary" id="btn-force-refresh-app" ${isOff && !navigator.onLine ? 'disabled' : ''}>
+              ↻ Recargar versión nueva de la app
+            </button>
             ${
               offSt.hasSnapshot
                 ? `<button type="button" class="btn btn-danger-soft" id="btn-clear-offline-cache">Borrar datos offline de este dispositivo</button>`
@@ -290,6 +293,26 @@ export async function renderSettingsView(root, navigate) {
         showToast(err.message || 'Error al sincronizar.', 'error');
         btn.disabled = false;
         btn.textContent = '↓ Actualizar copia offline ahora';
+      }
+    });
+
+    root.querySelector('#btn-force-refresh-app')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#btn-force-refresh-app');
+      btn.disabled = true;
+      btn.textContent = 'Actualizando...';
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.update().catch(() => {})));
+        }
+        await api.syncWithServer({ silent: true }).catch(() => {});
+        window.location.reload();
+      } catch {
+        window.location.reload();
       }
     });
 

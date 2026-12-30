@@ -1,4 +1,4 @@
-const CACHE_NAME = 'estudiatest-shell-v1.4';
+const CACHE_NAME = 'estudiatest-shell-v1.5';
 
 const SHELL_ASSETS = [
   '/',
@@ -25,7 +25,19 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          SHELL_ASSETS.map(async (url) => {
+            const resp = await fetch(new Request(url, { cache: 'reload' }));
+            if (resp && resp.ok) {
+              await cache.put(url, resp);
+            }
+          })
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -43,15 +55,13 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never intercept or cache API calls or cross-origin requests (e.g. Google Fonts fails gracefully)
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Network-first with cache fallback so updates apply immediately when online,
-  // and the entire app opens instantaneously in airplane mode.
+  // Network-first bypassing Safari's stale HTTP cache; falls back to SW cache in airplane mode
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.ok && response.type === 'basic') {
           const clone = response.clone();

@@ -74,6 +74,14 @@ async def security_and_auth_middleware(request: Request, call_next):
     if is_https_request(request):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
+    # Prevent iOS/iPadOS Safari from serving stale HTML/JS/CSS from heuristic HTTP cache
+    if not path.startswith("/api/") and (
+        path in ("/", "/index.html", "/sw.js", "/manifest.json")
+        or path.startswith("/js/")
+        or path.startswith("/css/")
+    ):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+
     return response
 
 
