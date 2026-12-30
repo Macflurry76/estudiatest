@@ -1,3 +1,33 @@
+import { offlineEngine } from './offlineEngine.js';
+import { offlineStore } from './offlineStore.js';
+
+let _offlineMode = !navigator.onLine;
+let _syncing = false;
+
+function emitOfflineChange() {
+  window.dispatchEvent(new CustomEvent('estudiatest:offline-state-changed'));
+}
+
+export function isOfflineMode() {
+  return _offlineMode;
+}
+
+export function setOfflineMode(val) {
+  const next = Boolean(val);
+  if (_offlineMode !== next) {
+    _offlineMode = next;
+    emitOfflineChange();
+  }
+}
+
+export function isSyncing() {
+  return _syncing;
+}
+
+function isNetworkError(err) {
+  return err instanceof TypeError || /Failed to fetch|NetworkError|Load failed|offline/i.test(String(err?.message || ''));
+}
+
 async function request(path, options = {}) {
   const opts = { credentials: 'same-origin', ...options };
   if (opts.body && !(opts.body instanceof FormData) && typeof opts.body !== 'string') {
@@ -19,7 +49,95 @@ async function request(path, options = {}) {
     const msg = (data && data.detail) ? data.detail : `Error HTTP ${resp.status}`;
     throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
   }
+  if (_offlineMode && navigator.onLine) {
+    setOfflineMode(false);
+  }
   return data;
+}
+
+async function withOfflineFallback(onlineFn, offlineFn) {
+  if (_offlineMode) {
+    return offlineFn();
+  }
+  try {
+    return await onlineFn();
+  } catch (err) {
+    if (isNetworkError(err) && (await offlineStore.hasSnapshot())) {
+      setOfflineMode(true);
+      return offlineFn();
+    }
+    throw err;
+  }
+}
+
+function requireOnline(actionLabel = 'Esta acción') {
+  if (_offlineMode) {
+    throw new Error(`${actionLabel} requiere conexión con tu Synology.`);
+  }
+}
+
+function isOfflineSessionId(id) {
+  return String(id || '').startsWith('off_');
+}
+
+export async function syncWithServer({ silent = false } = {}) {
+  if (_syncing) return { skipped: true };
+  if (!navigator.onLine) {
+    setOfflineMode(true);
+    return { offline: true };
+  }
+
+  _syncing = true;
+  emitOfflineChange();
+  try {
+    const pending = await offlineStore.getPendingSyncEvents();
+    const questionUpdates = pending
+      .filter((e) => e.type === 'question_update')
+      .map((e) => ({ client_event_id: e.client_event_id, ...e.payload }));
+    const completedSessions = pending
+      .filter((e) => e.type === 'completed_session')
+      .map((e) => e.payload);
+
+    let appliedSessions = 0;
+    let appliedUpdates = 0;
+
+    if (questionUpdates.length > 0 || completedSessions.length > 0) {
+      const res = await request('/api/sync/push', {
+        method: 'POST',
+        body: { question_updates: questionUpdates, completed_sessions: completedSessions },
+      });
+      appliedSessions = res.applied_sessions || 0;
+      appliedUpdates = res.applied_updates || 0;
+      await offlineStore.clearSyncEvents(pending.map((e) => e.client_event_id));
+      if (res.snapshot) {
+        await offlineStore.saveSnapshot(res.snapshot);
+      }
+    } else {
+      const snapshot = await request('/api/sync/snapshot');
+      await offlineStore.saveSnapshot(snapshot);
+    }
+
+    setOfflineMode(false);
+    return { ok: true, appliedSessions, appliedUpdates };
+  } catch (err) {
+    if (isNetworkError(err)) {
+      setOfflineMode(true);
+    }
+    if (!silent) throw err;
+    return { ok: false, error: err.message };
+  } finally {
+    _syncing = false;
+    emitOfflineChange();
+  }
+}
+
+// Non-blocking background refresh so newly uploaded PDFs/questions are ready for airplane mode
+function scheduleBackgroundSnapshotRefresh() {
+  if (!_offlineMode && navigator.onLine) {
+    setTimeout(() => {
+      syncWithServer({ silent: true }).catch(() => {});
+    }, 300);
+  }
 }
 
 export const api = {
@@ -30,63 +148,245 @@ export const api = {
   authLogout: () => request('/api/auth/logout', { method: 'POST' }),
   authLogoutAll: () => request('/api/auth/logout-all', { method: 'POST' }),
   authChangePassword: (body) => request('/api/auth/change-password', { method: 'POST', body }),
-  webauthnListCredentials: () => request('/api/auth/webauthn/credentials'),
-  webauthnDeleteCredential: (id) => request(`/api/auth/webauthn/credentials/${id}`, { method: 'DELETE' }),
-  webauthnRegisterOptions: () => request('/api/auth/webauthn/register/options', { method: 'POST' }),
-  webauthnRegisterVerify: (body) => request('/api/auth/webauthn/register/verify', { method: 'POST', body }),
+  webauthnListCredentials: () =>
+    withOfflineFallback(
+      () => request('/api/auth/webauthn/credentials'),
+      async () => []
+    ),
+  webauthnDeleteCredential: (id) => {
+    requireOnline('Revocar dispositivos biométricos');
+    return request(`/api/auth/webauthn/credentials/${id}`, { method: 'DELETE' });
+  },
+  webauthnRegisterOptions: () => {
+    requireOnline('Registrar biometría');
+    return request('/api/auth/webauthn/register/options', { method: 'POST' });
+  },
+  webauthnRegisterVerify: (body) => {
+    requireOnline('Registrar biometría');
+    return request('/api/auth/webauthn/register/verify', { method: 'POST', body });
+  },
   webauthnLoginOptions: () => request('/api/auth/webauthn/login/options', { method: 'POST' }),
   webauthnLoginVerify: (body) => request('/api/auth/webauthn/login/verify', { method: 'POST', body }),
 
+  // Offline Sync
+  syncWithServer,
+  getOfflineStatus: () => offlineStore.getStatusSummary(),
+  clearOfflineData: async () => {
+    await offlineStore.clearAll();
+    emitOfflineChange();
+  },
+
   // Subjects
-  listSubjects: () => request('/api/subjects'),
-  createSubject: (body) => request('/api/subjects', { method: 'POST', body }),
-  getSubject: (id) => request(`/api/subjects/${id}`),
-  updateSubject: (id, body) => request(`/api/subjects/${id}`, { method: 'PUT', body }),
-  deleteSubject: (id) => request(`/api/subjects/${id}`, { method: 'DELETE' }),
-  exportSubject: (id) => request(`/api/subjects/${id}/export`),
-  importSubject: (body) => request('/api/subjects/import', { method: 'POST', body }),
+  listSubjects: () =>
+    withOfflineFallback(
+      () => request('/api/subjects'),
+      () => offlineEngine.listSubjects()
+    ),
+  createSubject: async (body) => {
+    requireOnline('Crear una asignatura');
+    const res = await request('/api/subjects', { method: 'POST', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  getSubject: (id) =>
+    withOfflineFallback(
+      () => request(`/api/subjects/${id}`),
+      () => offlineEngine.getSubject(id)
+    ),
+  updateSubject: async (id, body) => {
+    requireOnline('Editar una asignatura');
+    const res = await request(`/api/subjects/${id}`, { method: 'PUT', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  deleteSubject: async (id) => {
+    requireOnline('Eliminar una asignatura');
+    const res = await request(`/api/subjects/${id}`, { method: 'DELETE' });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  exportSubject: (id) => {
+    requireOnline('Exportar copia JSON');
+    return request(`/api/subjects/${id}/export`);
+  },
+  importSubject: async (body) => {
+    requireOnline('Importar copia JSON');
+    const res = await request('/api/subjects/import', { method: 'POST', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
 
   // Topics & Questions
-  createTopic: (subjectId, body) => request(`/api/subjects/${subjectId}/topics`, { method: 'POST', body }),
-  getTopic: (topicId) => request(`/api/topics/${topicId}`),
-  updateTopic: (topicId, body) => request(`/api/topics/${topicId}`, { method: 'PUT', body }),
-  deleteTopic: (topicId) => request(`/api/topics/${topicId}`, { method: 'DELETE' }),
-  resetTopicStats: (topicId) => request(`/api/topics/${topicId}/reset-stats`, { method: 'POST' }),
-
-  listQuestions: (topicId, { search = '', filterBy = 'all' } = {}) => {
-    const params = new URLSearchParams();
-    if (search) params.set('search', search);
-    if (filterBy && filterBy !== 'all') params.set('filter_by', filterBy);
-    const qs = params.toString();
-    return request(`/api/topics/${topicId}/questions${qs ? `?${qs}` : ''}`);
+  createTopic: async (subjectId, body) => {
+    requireOnline('Crear un tema');
+    const res = await request(`/api/subjects/${subjectId}/topics`, { method: 'POST', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
   },
-  createQuestion: (topicId, body) => request(`/api/topics/${topicId}/questions`, { method: 'POST', body }),
-  updateQuestion: (questionId, body) => request(`/api/questions/${questionId}`, { method: 'PUT', body }),
-  deleteQuestion: (questionId) => request(`/api/questions/${questionId}`, { method: 'DELETE' }),
-
-  // Imports & Syllabus generation
-  parseTestFiles: (formData) => request('/api/imports/parse-test', { method: 'POST', body: formData }),
-  generateFromSyllabus: (formData) => request('/api/imports/generate-from-syllabus', { method: 'POST', body: formData }),
-  commitImport: (body) => request('/api/imports/commit', { method: 'POST', body }),
-
-  // Sessions
-  listSessions: (params = {}) => {
-    const sp = new URLSearchParams();
-    if (params.subject_id) sp.set('subject_id', params.subject_id);
-    if (params.status) sp.set('status', params.status);
-    if (params.limit) sp.set('limit', params.limit);
-    const qs = sp.toString();
-    return request(`/api/sessions${qs ? `?${qs}` : ''}`);
+  getTopic: (topicId) =>
+    withOfflineFallback(
+      () => request(`/api/topics/${topicId}`),
+      () => offlineEngine.getTopic(topicId)
+    ),
+  updateTopic: async (topicId, body) => {
+    requireOnline('Editar un tema');
+    const res = await request(`/api/topics/${topicId}`, { method: 'PUT', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
   },
-  createSession: (body) => request('/api/sessions', { method: 'POST', body }),
-  getSession: (id) => request(`/api/sessions/${id}`),
-  submitAnswer: (id, body) => request(`/api/sessions/${id}/answer`, { method: 'POST', body }),
-  finishSession: (id, body = {}) => request(`/api/sessions/${id}/finish`, { method: 'POST', body }),
-  getSessionSummary: (id) => request(`/api/sessions/${id}/summary`),
-  deleteSession: (id) => request(`/api/sessions/${id}`, { method: 'DELETE' }),
+  deleteTopic: async (topicId) => {
+    requireOnline('Eliminar un tema');
+    const res = await request(`/api/topics/${topicId}`, { method: 'DELETE' });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  resetTopicStats: async (topicId) => {
+    requireOnline('Reiniciar estadísticas');
+    const res = await request(`/api/topics/${topicId}/reset-stats`, { method: 'POST' });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+
+  listQuestions: (topicId, { search = '', filterBy = 'all' } = {}) =>
+    withOfflineFallback(
+      () => {
+        const params = new URLSearchParams();
+        if (search) params.set('search', search);
+        if (filterBy && filterBy !== 'all') params.set('filter_by', filterBy);
+        const qs = params.toString();
+        return request(`/api/topics/${topicId}/questions${qs ? `?${qs}` : ''}`);
+      },
+      () => offlineEngine.listQuestions(topicId, { search, filterBy })
+    ),
+  createQuestion: async (topicId, body) => {
+    requireOnline('Añadir una pregunta');
+    const res = await request(`/api/topics/${topicId}/questions`, { method: 'POST', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  updateQuestion: (questionId, body) => {
+    // Allow flagging & personal notes even in airplane mode!
+    const onlyNoteOrFlag = Object.keys(body || {}).every((k) => k === 'is_flagged' || k === 'user_note');
+    if (onlyNoteOrFlag) {
+      return withOfflineFallback(
+        async () => {
+          const res = await request(`/api/questions/${questionId}`, { method: 'PUT', body });
+          scheduleBackgroundSnapshotRefresh();
+          return res;
+        },
+        async () => {
+          const res = await offlineEngine.updateQuestion(questionId, body);
+          emitOfflineChange();
+          return res;
+        }
+      );
+    }
+    requireOnline('Editar el enunciado de una pregunta');
+    return request(`/api/questions/${questionId}`, { method: 'PUT', body }).then((res) => {
+      scheduleBackgroundSnapshotRefresh();
+      return res;
+    });
+  },
+  deleteQuestion: async (questionId) => {
+    requireOnline('Eliminar una pregunta');
+    const res = await request(`/api/questions/${questionId}`, { method: 'DELETE' });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+
+  // Imports & Syllabus generation (require Synology PDF parser)
+  parseTestFiles: (formData) => {
+    requireOnline('Subir y analizar PDFs');
+    return request('/api/imports/parse-test', { method: 'POST', body: formData });
+  },
+  generateFromSyllabus: (formData) => {
+    requireOnline('Generar preguntas desde temario');
+    return request('/api/imports/generate-from-syllabus', { method: 'POST', body: formData });
+  },
+  commitImport: async (body) => {
+    requireOnline('Guardar preguntas importadas');
+    const res = await request('/api/imports/commit', { method: 'POST', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+
+  // Sessions (fully supported BOTH online and in airplane mode!)
+  listSessions: (params = {}) =>
+    withOfflineFallback(
+      async () => {
+        const sp = new URLSearchParams();
+        if (params.subject_id) sp.set('subject_id', params.subject_id);
+        if (params.status) sp.set('status', params.status);
+        if (params.limit) sp.set('limit', params.limit);
+        const qs = sp.toString();
+        const remote = await request(`/api/sessions${qs ? `?${qs}` : ''}`);
+        const localInProgress = await offlineEngine.listSessions({
+          subject_id: params.subject_id,
+          status: 'in_progress',
+          limit: 5,
+        });
+        return [...localInProgress, ...remote].slice(0, params.limit || 20);
+      },
+      () => offlineEngine.listSessions(params)
+    ),
+  createSession: (body) =>
+    withOfflineFallback(
+      () => request('/api/sessions', { method: 'POST', body }),
+      () => offlineEngine.createSession(body)
+    ),
+  getSession: (id) => {
+    if (isOfflineSessionId(id)) return offlineEngine.getSession(id);
+    return withOfflineFallback(
+      () => request(`/api/sessions/${id}`),
+      () => offlineEngine.getSession(id)
+    );
+  },
+  submitAnswer: async (id, body) => {
+    if (isOfflineSessionId(id)) {
+      const res = await offlineEngine.submitAnswer(id, body);
+      emitOfflineChange();
+      if (res.session_completed && navigator.onLine && !_offlineMode) {
+        syncWithServer({ silent: true }).catch(() => {});
+      }
+      return res;
+    }
+    return request(`/api/sessions/${id}/answer`, { method: 'POST', body });
+  },
+  finishSession: async (id, body = {}) => {
+    if (isOfflineSessionId(id)) {
+      const res = await offlineEngine.finishSession(id, body);
+      emitOfflineChange();
+      if (navigator.onLine && !_offlineMode) {
+        syncWithServer({ silent: true }).catch(() => {});
+      }
+      return res;
+    }
+    return request(`/api/sessions/${id}/finish`, { method: 'POST', body });
+  },
+  getSessionSummary: (id) => {
+    if (isOfflineSessionId(id)) return offlineEngine.getSessionSummary(id);
+    return request(`/api/sessions/${id}/summary`);
+  },
+  deleteSession: (id) => {
+    if (isOfflineSessionId(id)) return offlineEngine.deleteSession(id);
+    requireOnline('Eliminar sesión del servidor');
+    return request(`/api/sessions/${id}`, { method: 'DELETE' });
+  },
 
   // Settings
-  getSettings: () => request('/api/settings'),
-  updateSettings: (body) => request('/api/settings', { method: 'PUT', body }),
-  testAiConnection: () => request('/api/settings/test-ai', { method: 'POST' }),
+  getSettings: () =>
+    withOfflineFallback(
+      () => request('/api/settings'),
+      () => offlineEngine.getSettings()
+    ),
+  updateSettings: async (body) => {
+    requireOnline('Guardar ajustes en el servidor');
+    const res = await request('/api/settings', { method: 'PUT', body });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  testAiConnection: () => {
+    requireOnline('Probar conexión con IA');
+    return request('/api/settings/test-ai', { method: 'POST' });
+  },
 };

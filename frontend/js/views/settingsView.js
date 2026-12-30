@@ -1,28 +1,94 @@
-import { api } from '../api.js';
+import { api, isOfflineMode } from '../api.js';
 import { escapeHtml, formatDateShort, setTheme, showToast } from '../ui.js';
 import { detectDeviceLabel, getBiometricSupport, registerBiometricPasskey } from '../webauthn.js';
 
 export async function renderSettingsView(root, navigate) {
-  const [settings, authStatus, credentials, bio] = await Promise.all([
+  const offlineNow = isOfflineMode();
+  const [settings, offlineStatus, bio] = await Promise.all([
     api.getSettings(),
-    api.authStatus(),
-    api.webauthnListCredentials(),
+    api.getOfflineStatus(),
     getBiometricSupport(),
   ]);
 
-  const renderPage = (st, creds) => {
+  let authStatus = { username: 'offline' };
+  let credentials = [];
+  if (!offlineNow) {
+    try {
+      [authStatus, credentials] = await Promise.all([
+        api.authStatus(),
+        api.webauthnListCredentials(),
+      ]);
+    } catch {
+      // handled gracefully
+    }
+  }
+
+  const renderPage = (st, creds, offSt) => {
     const httpsActive = bio.secure;
     const defaultDevice = detectDeviceLabel();
+    const isOff = isOfflineMode();
 
     root.innerHTML = `
       <div class="page-header">
         <div>
           <h1 class="page-title">Ajustes y Seguridad</h1>
-          <p class="page-subtitle">Gestiona el acceso con Face ID / Touch ID / huella, tu contraseña maestra, el generador de tests desde temario y tus preferencias de estudio.</p>
+          <p class="page-subtitle">Gestiona el modo sin conexión (modo avión), Face ID / Touch ID / huella, contraseña maestra, generador de tests y preferencias.</p>
         </div>
       </div>
 
       <div style="display:flex; flex-direction:column; gap:20px; max-width:780px;">
+        <!-- Modo Sin Conexión (Modo Avión / Metro) -->
+        <section class="card">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h2 style="margin:0; font-size:18px;">Modo sin conexión (Modo Avión / Metro)</h2>
+            <span class="badge ${isOff ? 'badge-warning' : offSt.hasSnapshot ? 'badge-success' : ''}">
+              ${isOff ? '✈ Sin conexión ahora' : offSt.hasSnapshot ? '✓ Listo para modo avión' : 'No descargado aún'}
+            </span>
+          </div>
+
+          <p style="margin:0 0 14px; font-size:13.5px; color:var(--text-muted);">
+            Guarda una copia de todas tus asignaturas, temas y preguntas en este dispositivo para hacer tests sin cobertura móvil. Al recuperar conexión, tus aciertos, fallos, notas y sesiones se sincronizan automáticamente con tu Synology.
+          </p>
+
+          <div class="stats-strip" style="margin-bottom:14px;">
+            <div class="stat-box">
+              <div class="stat-label">Asignaturas guardadas</div>
+              <div class="stat-value">${offSt.subjectsCount}</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Preguntas offline</div>
+              <div class="stat-value">${offSt.questionsCount}</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Pendientes de subir</div>
+              <div class="stat-value ${offSt.pendingCount > 0 ? 'warning' : 'success'}">${offSt.pendingCount}</div>
+            </div>
+          </div>
+
+          ${
+            offSt.syncedAt
+              ? `<p class="form-hint" style="margin:0 0 12px;">Última sincronización en este dispositivo: <strong>${formatDateShort(offSt.syncedAt)}</strong></p>`
+              : ''
+          }
+
+          <div style="display:flex; flex-wrap:wrap; gap:10px;">
+            <button type="button" class="btn btn-primary" id="btn-settings-sync-now" ${isOff && !navigator.onLine ? 'disabled' : ''}>
+              ${offSt.pendingCount > 0 ? `↻ Sincronizar ahora (${offSt.pendingCount})` : '↓ Actualizar copia offline ahora'}
+            </button>
+            ${
+              offSt.hasSnapshot
+                ? `<button type="button" class="btn btn-danger-soft" id="btn-clear-offline-cache">Borrar datos offline de este dispositivo</button>`
+                : ''
+            }
+          </div>
+        </section>
+
+        ${
+          isOff
+            ? `<div class="alert-box warning">
+                Estás en <strong>Modo Sin Conexión</strong>. Los ajustes de biometría, contraseña maestra y proveedor de IA solo se pueden modificar cuando vuelvas a tener conexión con tu Synology.
+              </div>`
+            : `
         <!-- Seguridad y Biometría -->
         <section class="card">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -42,7 +108,7 @@ export async function renderSettingsView(root, navigate) {
               ? `<div class="alert-box warning">
                   <strong>Para activar Face ID / Touch ID / Huella desde el móvil o iPad:</strong><br />
                   Apple y Android exigen por seguridad que la web se abra por <strong>HTTPS</strong>.
-                  En Synology puedes activarlo gratis en 2 minutos desde <em>Panel de Control → Portal de inicio de sesión → Avanzado → Proxy inverso</em> apuntando tu dominio <code>*.synology.me</code> (con certificado Let's Encrypt) al puerto <code>8085</code>, o usando <strong>Tailscale</strong>.
+                  En Synology puedes activarlo gratis desde <em>Panel de Control → Portal de inicio de sesión → Avanzado → Proxy inverso</em> apuntando tu dominio <code>*.synology.me</code> (con certificado Let's Encrypt) al puerto <code>8765</code>, o usando <strong>Tailscale</strong>.
                 </div>`
               : ''
           }
@@ -200,9 +266,42 @@ export async function renderSettingsView(root, navigate) {
           <div>
             <button type="submit" class="btn btn-primary btn-lg" id="btn-save-settings">Guardar ajustes</button>
           </div>
-        </form>
+        </form>`
+        }
       </div>
     `;
+
+    // Offline sync actions
+    root.querySelector('#btn-settings-sync-now')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#btn-settings-sync-now');
+      btn.disabled = true;
+      btn.textContent = 'Sincronizando...';
+      try {
+        const res = await api.syncWithServer({ silent: false });
+        const refreshed = await api.getOfflineStatus();
+        showToast(
+          res.appliedSessions > 0
+            ? `Subidos ${res.appliedSessions} test(s) y guardadas ${refreshed.questionsCount} preguntas para modo avión.`
+            : `Copia offline actualizada (${refreshed.questionsCount} preguntas listas).`,
+          'success'
+        );
+        renderPage(st, creds, refreshed);
+      } catch (err) {
+        showToast(err.message || 'Error al sincronizar.', 'error');
+        btn.disabled = false;
+        btn.textContent = '↓ Actualizar copia offline ahora';
+      }
+    });
+
+    root.querySelector('#btn-clear-offline-cache')?.addEventListener('click', async () => {
+      if (!confirm('¿Borrar todos los tests guardados en este dispositivo para modo avión? (Los datos de tu Synology no se borran).')) return;
+      await api.clearOfflineData();
+      const refreshed = await api.getOfflineStatus();
+      showToast('Caché offline eliminada de este dispositivo.', 'info');
+      renderPage(st, creds, refreshed);
+    });
+
+    if (isOff) return;
 
     // Biometrics registration
     root.querySelector('#btn-register-biometrics')?.addEventListener('click', async () => {
@@ -214,7 +313,7 @@ export async function renderSettingsView(root, navigate) {
         await registerBiometricPasskey(devName);
         showToast('Dispositivo biométrico registrado correctamente.', 'success');
         const refreshedCreds = await api.webauthnListCredentials();
-        renderPage(st, refreshedCreds);
+        renderPage(st, refreshedCreds, offSt);
       } catch (err) {
         showToast(err.message || 'No se pudo registrar la biometría.', 'error');
         btn.disabled = false;
@@ -228,7 +327,7 @@ export async function renderSettingsView(root, navigate) {
         await api.webauthnDeleteCredential(btn.dataset.delCred);
         showToast('Dispositivo revocado.', 'info');
         const refreshedCreds = await api.webauthnListCredentials();
-        renderPage(st, refreshedCreds);
+        renderPage(st, refreshedCreds, offSt);
       });
     });
 
@@ -293,7 +392,7 @@ export async function renderSettingsView(root, navigate) {
       try {
         const updated = await saveCurrent();
         showToast('Ajustes guardados correctamente.', 'success');
-        renderPage(updated, creds);
+        renderPage(updated, creds, offSt);
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -315,5 +414,5 @@ export async function renderSettingsView(root, navigate) {
     });
   };
 
-  renderPage(settings, credentials);
+  renderPage(settings, credentials, offlineStatus);
 }

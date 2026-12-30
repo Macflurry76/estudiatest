@@ -49,6 +49,24 @@ Los navegadores móviles (Safari en iPhone/iPad y Chrome en Android) **exigen co
 
 ---
 
+## Modo sin conexión (Modo Avión / Metro)
+
+Al entrar con HTTPS (`https://estudiatest.nautilus76.synology.me`), la app instala automáticamente un **Service Worker** y guarda una copia de todas tus asignaturas, temas y preguntas en tu móvil, iPad u ordenador (**IndexedDB**):
+
+1. Verás el indicador verde **`✓ Offline listo`** en la barra superior (también puedes pulsar en él o ir a **Ajustes → Modo sin conexión** para actualizar la copia antes de salir).
+2. Aunque pongas el móvil en **modo avión** o te quedes sin cobertura en el metro, la app abrirá instantáneamente y podrás hacer tests por tema o mezclando todos los temas, con corrección inmediata, **reincidencia en fallos con aviso de repetida**, notas personales y banderas.
+3. En cuanto recuperes conexión (WiFi o datos móviles), la app subirá automáticamente tus sesiones completadas, aciertos, fallos y notas a tu Synology sin duplicar nada.
+
+---
+
+## Actualizar EstudiaTest en Portainer
+
+Cuando haya una nueva versión en GitHub:
+1. Abre **Portainer → Stacks → `estudiatest`**.
+2. Pulsa **Pull and redeploy** (activando *Re-pull image / Rebuild*). Tus datos en `/volume1/docker/estudiatest/data` se mantienen intactos.
+
+---
+
 ## Medidas de seguridad aplicadas para proteger tu NAS
 
 - **Contenedor sin `root` (`uid 1000`) y solo lectura (`read_only: true`)**: no se puede modificar el código ni instalar nada dentro del contenedor.

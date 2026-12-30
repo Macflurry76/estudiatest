@@ -195,6 +195,42 @@ a {
   border-color: var(--border-strong);
 }
 
+.sync-pill {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.sync-pill:hover {
+  background: var(--surface-hover);
+}
+
+.sync-pill.sync-ready {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.sync-pill.sync-offline,
+.sync-pill.sync-pending {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.sync-pill.sync-busy {
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary);
+}
+
 /* ---------- Layout & Typography ---------- */
 
 .main-container {
@@ -1823,16 +1859,20 @@ a {
 
 @media (max-width: 390px) {
   .brand-text {
-    font-size: 16px;
+    font-size: 15px;
   }
   .brand-mark {
-    width: 28px;
-    height: 28px;
-    font-size: 12px;
+    width: 26px;
+    height: 26px;
+    font-size: 11px;
   }
   .nav-btn {
-    padding: 6px 8px;
-    font-size: 13px;
+    padding: 6px 7px;
+    font-size: 12.5px;
+  }
+  .sync-pill {
+    padding: 4px 7px;
+    font-size: 11px;
   }
   .header-actions {
     grid-template-columns: 1fr;

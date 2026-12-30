@@ -207,7 +207,50 @@ def run_tests():
         assert st_rep["current_question"]["id"] == q1_id and st_rep["current_question"]["is_repeat"] is True
         print("[OK] Failure repetition and repeated-question warning verified")
 
-        print("\nALL SECURITY & E2E TESTS PASSED SUCCESSFULLY!")
+        # 10. Offline PWA Service Worker & Sync snapshot + idempotent push
+        r_sw = client.get("/sw.js")
+        assert r_sw.status_code == 200 and "estudiatest-shell" in r_sw.text
+        assert "no-cache" in (r_sw.headers.get("cache-control") or "")
+
+        snap = client.get("/api/sync/snapshot").json()
+        assert len(snap["subjects"]) == 1 and len(snap["questions"]) == 4
+
+        offline_push_payload = {
+            "question_updates": [
+                {"client_event_id": "evt_flag_001", "question_id": q1_id, "is_flagged": True, "user_note": "Nota hecha en el metro"}
+            ],
+            "completed_sessions": [
+                {
+                    "client_event_id": "off_sess_001",
+                    "subject_id": subj["id"],
+                    "title": "Test en modo avión",
+                    "mode": "topic",
+                    "topic_ids": [t1["id"]],
+                    "config": {"repeat_wrong": True, "penalty": 0},
+                    "total_initial": 2,
+                    "correct_count": 1,
+                    "wrong_count": 1,
+                    "blank_count": 0,
+                    "repeated_correct_count": 1,
+                    "elapsed_seconds": 45,
+                    "answers": [
+                        {"question_id": q1_id, "queue_position": 0, "selected_key": "A", "is_correct": False, "is_blank": False, "is_repeat": False, "repeat_count": 0},
+                        {"question_id": q1_id, "queue_position": 1, "selected_key": "B", "is_correct": True, "is_blank": False, "is_repeat": True, "repeat_count": 1},
+                    ],
+                }
+            ],
+        }
+        push1 = client.post("/api/sync/push", json=offline_push_payload).json()
+        assert push1["applied_sessions"] == 1 and push1["applied_updates"] == 1 and push1["skipped_duplicates"] == 0
+
+        # Re-sending exact same payload MUST be idempotent (0 applied, 2 skipped)
+        push2 = client.post("/api/sync/push", json=offline_push_payload).json()
+        assert push2["applied_sessions"] == 0 and push2["applied_updates"] == 0 and push2["skipped_duplicates"] == 2
+        synced_q1 = next(q for q in push2["snapshot"]["questions"] if q["id"] == q1_id)
+        assert synced_q1["is_flagged"] is True and synced_q1["user_note"] == "Nota hecha en el metro"
+        print("[OK] Offline SW, snapshot download, and idempotent sync push verified")
+
+        print("\nALL SECURITY, OFFLINE & E2E TESTS PASSED SUCCESSFULLY!")
 
 
 if __name__ == "__main__":

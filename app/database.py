@@ -171,6 +171,12 @@ def init_db() -> None:
                 last_used_at TIMESTAMP DEFAULT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS sync_events (
+                client_event_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE INDEX IF NOT EXISTS idx_topics_subject ON topics(subject_id);
             CREATE INDEX IF NOT EXISTS idx_questions_topic ON questions(topic_id);
             CREATE INDEX IF NOT EXISTS idx_questions_stats ON questions(topic_id, times_wrong, last_result);
