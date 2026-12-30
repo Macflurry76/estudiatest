@@ -1,5 +1,5 @@
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 
 from app.database import db_cursor
@@ -228,6 +228,55 @@ def delete_subject(subject_id: int) -> Dict[str, Any]:
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Asignatura no encontrada")
     return {"deleted": True, "id": subject_id}
+
+
+@router.post("/{subject_id}/reset-stats")
+def reset_subject_stats(subject_id: int, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    mode = (payload or {}).get("mode", "errors_only")
+    with db_cursor() as cur:
+        cur.execute("SELECT id FROM subjects WHERE id = ?", (subject_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Asignatura no encontrada")
+
+        if mode == "errors_only":
+            cur.execute(
+                """
+                UPDATE questions
+                SET times_wrong = 0,
+                    times_answered = times_correct,
+                    last_result = CASE
+                        WHEN last_result = 'wrong' THEN (CASE WHEN times_correct > 0 THEN 'correct' ELSE NULL END)
+                        ELSE last_result
+                    END
+                WHERE topic_id IN (SELECT id FROM topics WHERE subject_id = ?)
+                """,
+                (subject_id,),
+            )
+        elif mode == "flags_only":
+            cur.execute(
+                """
+                UPDATE questions
+                SET is_flagged = 0
+                WHERE topic_id IN (SELECT id FROM topics WHERE subject_id = ?)
+                """,
+                (subject_id,),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE questions
+                SET times_answered = 0,
+                    times_correct = 0,
+                    times_wrong = 0,
+                    consecutive_correct = 0,
+                    last_result = NULL,
+                    last_answered_at = NULL
+                WHERE topic_id IN (SELECT id FROM topics WHERE subject_id = ?)
+                """,
+                (subject_id,),
+            )
+        updated = cur.rowcount
+    return {"reset": True, "mode": mode, "updated_questions": updated}
 
 
 @router.get("/{subject_id}/export")

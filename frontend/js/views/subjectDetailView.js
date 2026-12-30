@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { closeModal, escapeHtml, formatDateShort, openModal, showToast } from '../ui.js';
+import { closeModal, escapeHtml, formatDateShort, openModal, openResetStatsModal, showToast } from '../ui.js';
 import { openSessionConfigModal } from './sessionConfigModal.js';
 import { openSubjectFormModal } from './subjectsView.js';
 
@@ -113,6 +113,11 @@ export async function renderSubjectDetailView(root, subjectId, navigate) {
             : ''
         }
         <button class="btn btn-secondary" id="btn-new-topic">+ Nuevo tema</button>
+        ${
+          st.failed_count > 0 || st.accuracy_pct !== null || st.flagged_count > 0
+            ? `<button class="btn btn-ghost btn-sm" id="btn-reset-subject-stats" title="Limpiar fallos o reiniciar progreso sin borrar preguntas">Reiniciar fallos</button>`
+            : ''
+        }
         <button class="btn btn-ghost btn-sm" id="btn-export-subject" title="Exportar asignatura en JSON">Exportar</button>
         <button class="btn btn-ghost btn-sm" id="btn-edit-subject" title="Editar asignatura">Editar</button>
         <button class="btn btn-ghost btn-sm" id="btn-delete-subject" title="Eliminar asignatura">Eliminar</button>
@@ -164,6 +169,25 @@ export async function renderSubjectDetailView(root, subjectId, navigate) {
   root.querySelector('#btn-mixed-test')?.addEventListener('click', () => launchTest('mixed', []));
   root.querySelector('#btn-custom-test')?.addEventListener('click', () => launchTest('custom_topics', subject.topics.map((t) => t.id)));
   root.querySelector('#btn-review-mistakes')?.addEventListener('click', () => launchTest('mistakes', []));
+
+  root.querySelector('#btn-reset-subject-stats')?.addEventListener('click', () => {
+    openResetStatsModal({
+      title: subject.name,
+      failedCount: st.failed_count,
+      flaggedCount: st.flagged_count,
+      onConfirm: async (mode) => {
+        await api.resetSubjectStats(subject.id, mode);
+        const msg =
+          mode === 'errors_only'
+            ? 'Fallos de la asignatura limpiados (tus preguntas y aciertos siguen intactos).'
+            : mode === 'flags_only'
+              ? 'Banderas de dudosas retiradas.'
+              : 'Progreso de la asignatura reiniciado a 0.';
+        showToast(msg, 'success');
+        renderSubjectDetailView(root, subjectId, navigate);
+      },
+    });
+  });
 
   const openNewTopic = () => openTopicFormModal(subject.id, null, () => renderSubjectDetailView(root, subjectId, navigate));
   root.querySelector('#btn-new-topic')?.addEventListener('click', openNewTopic);

@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { closeModal, escapeHtml, formatDateShort, openModal, showToast } from '../ui.js';
+import { closeModal, escapeHtml, formatDateShort, openModal, openResetStatsModal, showToast } from '../ui.js';
 import { openImportModal } from './importModal.js';
 import { openSessionConfigModal } from './sessionConfigModal.js';
 
@@ -96,8 +96,8 @@ export async function renderTopicDetailView(root, topicId, navigate) {
         <div style="display:flex; align-items:center; gap:8px;">
           <input type="search" class="search-input" id="q-search-input" value="${escapeHtml(currentSearch)}" placeholder="Buscar en preguntas..." />
           ${
-            st.answered_count > 0
-              ? `<button class="btn btn-ghost btn-sm" id="btn-reset-stats" title="Reiniciar estadísticas de este tema">Reiniciar progreso</button>`
+            st.answered_count > 0 || st.failed_count > 0 || st.flagged_count > 0
+              ? `<button class="btn btn-ghost btn-sm" id="btn-reset-stats" title="Limpiar fallos o reiniciar progreso sin borrar preguntas">Reiniciar fallos</button>`
               : ''
           }
         </div>
@@ -147,7 +147,12 @@ export async function renderTopicDetailView(root, topicId, navigate) {
                     ${q.user_note ? `<p style="margin:6px 0 0; font-size:13px; color:var(--primary);"><strong>Tu nota:</strong> ${escapeHtml(q.user_note)}</p>` : ''}
                     <div class="qbank-footer">
                       <span>Respondida: ${q.times_answered} · Aciertos: ${q.times_correct} · Fallos: ${q.times_wrong}</span>
-                      <div style="display:flex; gap:6px;">
+                      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        ${
+                          q.times_wrong > 0
+                            ? `<button class="btn btn-ghost btn-sm" data-clear-error="${q.id}" title="Quitar de fallos pendientes">✓ Limpiar fallo</button>`
+                            : ''
+                        }
                         <button class="btn btn-ghost btn-sm" data-toggle-flag="${q.id}">${q.is_flagged ? 'Quitar bandera' : '🚩 Marcar'}</button>
                         <button class="btn btn-ghost btn-sm" data-edit-q="${q.id}">Editar</button>
                         <button class="btn btn-ghost btn-sm" data-delete-q="${q.id}">Eliminar</button>
@@ -189,11 +194,23 @@ export async function renderTopicDetailView(root, topicId, navigate) {
       openQuestionEditorModal(topic.id, null, () => loadAll());
     });
 
-    root.querySelector('#btn-reset-stats')?.addEventListener('click', async () => {
-      if (!confirm('¿Reiniciar aciertos y fallos históricos de todas las preguntas de este tema?')) return;
-      await api.resetTopicStats(topic.id);
-      showToast('Progreso del tema reiniciado.', 'success');
-      loadAll();
+    root.querySelector('#btn-reset-stats')?.addEventListener('click', () => {
+      openResetStatsModal({
+        title: topic.name,
+        failedCount: st.failed_count,
+        flaggedCount: st.flagged_count,
+        onConfirm: async (mode) => {
+          await api.resetTopicStats(topic.id, mode);
+          const msg =
+            mode === 'errors_only'
+              ? 'Fallos del tema limpiados (tus preguntas y aciertos siguen intactos).'
+              : mode === 'flags_only'
+                ? 'Banderas de dudosas retiradas.'
+                : 'Progreso del tema reiniciado a 0.';
+          showToast(msg, 'success');
+          loadAll();
+        },
+      });
     });
 
     root.querySelectorAll('#q-filters .pill-btn').forEach((btn) => {
@@ -211,6 +228,18 @@ export async function renderTopicDetailView(root, topicId, navigate) {
         currentSearch = searchInput.value;
         loadAll();
       }, 260);
+    });
+
+    root.querySelectorAll('[data-clear-error]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api.clearQuestionError(Number(btn.dataset.clearError));
+          showToast('Fallo limpiado de esta pregunta.', 'success');
+          loadAll();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
     });
 
     root.querySelectorAll('[data-toggle-flag]').forEach((btn) => {

@@ -261,16 +261,56 @@ def delete_question(question_id: int) -> Dict[str, Any]:
 
 
 @router.post("/api/topics/{topic_id}/reset-stats")
-def reset_topic_stats(topic_id: int) -> Dict[str, Any]:
+def reset_topic_stats(topic_id: int, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    mode = (payload or {}).get("mode", "all_stats")
     with db_cursor() as cur:
+        if mode == "errors_only":
+            cur.execute(
+                """
+                UPDATE questions
+                SET times_wrong = 0,
+                    times_answered = times_correct,
+                    last_result = CASE
+                        WHEN last_result = 'wrong' THEN (CASE WHEN times_correct > 0 THEN 'correct' ELSE NULL END)
+                        ELSE last_result
+                    END
+                WHERE topic_id = ?
+                """,
+                (topic_id,),
+            )
+        elif mode == "flags_only":
+            cur.execute("UPDATE questions SET is_flagged = 0 WHERE topic_id = ?", (topic_id,))
+        else:
+            cur.execute(
+                """
+                UPDATE questions
+                SET times_answered = 0, times_correct = 0, times_wrong = 0,
+                    consecutive_correct = 0, last_result = NULL, last_answered_at = NULL
+                WHERE topic_id = ?
+                """,
+                (topic_id,),
+            )
+        updated = cur.rowcount
+    return {"reset": True, "mode": mode, "updated_questions": updated}
+
+
+@router.post("/api/questions/{question_id}/clear-error")
+def clear_question_error(question_id: int) -> Dict[str, Any]:
+    with db_cursor() as cur:
+        cur.execute("SELECT id FROM questions WHERE id = ?", (question_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Pregunta no encontrada")
         cur.execute(
             """
             UPDATE questions
-            SET times_answered = 0, times_correct = 0, times_wrong = 0,
-                consecutive_correct = 0, last_result = NULL, last_answered_at = NULL
-            WHERE topic_id = ?
+            SET times_wrong = 0,
+                times_answered = times_correct,
+                last_result = CASE
+                    WHEN last_result = 'wrong' THEN (CASE WHEN times_correct > 0 THEN 'correct' ELSE NULL END)
+                    ELSE last_result
+                END
+            WHERE id = ?
             """,
-            (topic_id,),
+            (question_id,),
         )
-        updated = cur.rowcount
-    return {"reset": True, "updated_questions": updated}
+    return {"cleared": True, "id": question_id}

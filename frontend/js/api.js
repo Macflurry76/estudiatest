@@ -205,6 +205,12 @@ export const api = {
     scheduleBackgroundSnapshotRefresh();
     return res;
   },
+  resetSubjectStats: async (id, mode = 'errors_only') => {
+    requireOnline('Reiniciar fallos o estadísticas');
+    const res = await request(`/api/subjects/${id}/reset-stats`, { method: 'POST', body: { mode } });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
   exportSubject: (id) => {
     requireOnline('Exportar copia JSON');
     return request(`/api/subjects/${id}/export`);
@@ -240,9 +246,15 @@ export const api = {
     scheduleBackgroundSnapshotRefresh();
     return res;
   },
-  resetTopicStats: async (topicId) => {
-    requireOnline('Reiniciar estadísticas');
-    const res = await request(`/api/topics/${topicId}/reset-stats`, { method: 'POST' });
+  resetTopicStats: async (topicId, mode = 'errors_only') => {
+    requireOnline('Reiniciar fallos o estadísticas');
+    const res = await request(`/api/topics/${topicId}/reset-stats`, { method: 'POST', body: { mode } });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
+  clearQuestionError: async (questionId) => {
+    requireOnline('Limpiar fallo de pregunta');
+    const res = await request(`/api/questions/${questionId}/clear-error`, { method: 'POST' });
     scheduleBackgroundSnapshotRefresh();
     return res;
   },

@@ -85,3 +85,63 @@ export function setTheme(theme) {
 export function getTheme() {
   return document.documentElement.getAttribute('data-theme') || localStorage.getItem('estudiatest_theme') || 'light';
 }
+
+export function openResetStatsModal({ title, failedCount = 0, flaggedCount = 0, onConfirm }) {
+  const html = `
+    <div class="modal-header">
+      <h2>Reiniciar fallos o progreso</h2>
+      <button class="icon-btn" type="button" data-close-modal aria-label="Cerrar">✕</button>
+    </div>
+    <div class="alert-box">
+      <strong>Tus preguntas, notas y PDFs nunca se borran.</strong> Esto solo limpia el historial de estadísticas de <em>${escapeHtml(title)}</em>.
+    </div>
+    <form id="reset-stats-form" style="display:flex; flex-direction:column; gap:10px;">
+      <label class="checkbox-row">
+        <input type="radio" name="reset_mode" value="errors_only" checked />
+        <span>
+          <strong>Limpiar solo los fallos pendientes (${failedCount})</strong><br />
+          <small style="color:var(--text-muted);">Pone los errores a 0 y vacía la lista de falladas manteniendo tus aciertos, notas y banderas intactas.</small>
+        </span>
+      </label>
+      <label class="checkbox-row">
+        <input type="radio" name="reset_mode" value="all_stats" />
+        <span>
+          <strong>Reiniciar todo el progreso (aciertos y fallos a 0)</strong><br />
+          <small style="color:var(--text-muted);">Deja todas las preguntas como "sin ver" para empezar una vuelta completa desde cero.</small>
+        </span>
+      </label>
+      <label class="checkbox-row">
+        <input type="radio" name="reset_mode" value="flags_only" />
+        <span>
+          <strong>Quitar todas las banderas de dudosas (${flaggedCount})</strong><br />
+          <small style="color:var(--text-muted);">Desmarca las preguntas señaladas con 🚩 sin tocar aciertos ni fallos.</small>
+        </span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btn-confirm-reset">Aplicar</button>
+      </div>
+    </form>
+  `;
+
+  openModal(html, {
+    onOpen: (dialog) => {
+      dialog.querySelector('#reset-stats-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const mode = dialog.querySelector('input[name="reset_mode"]:checked')?.value || 'errors_only';
+        const btn = dialog.querySelector('#btn-confirm-reset');
+        btn.disabled = true;
+        btn.textContent = 'Aplicando...';
+        try {
+          await onConfirm(mode);
+          closeModal();
+        } catch (err) {
+          showToast(err.message, 'error');
+          btn.disabled = false;
+          btn.textContent = 'Aplicar';
+        }
+      });
+    },
+  });
+}
+

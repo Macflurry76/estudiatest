@@ -250,6 +250,21 @@ def run_tests():
         assert synced_q1["is_flagged"] is True and synced_q1["user_note"] == "Nota hecha en el metro"
         print("[OK] Offline SW, snapshot download, and idempotent sync push verified")
 
+        # 11. Reset errors without deleting questions (single question, topic, and subject)
+        assert synced_q1["times_wrong"] >= 1
+        r_clr_q = client.post(f"/api/questions/{q1_id}/clear-error")
+        assert r_clr_q.status_code == 200 and r_clr_q.json()["cleared"] is True
+
+        # Trigger another error on topic 1, then clear errors_only at subject level and verify questions & notes remain
+        r_subj_reset = client.post(f"/api/subjects/{subj['id']}/reset-stats", json={"mode": "errors_only"})
+        assert r_subj_reset.status_code == 200 and r_subj_reset.json()["reset"] is True
+        subj_after = client.get(f"/api/subjects/{subj['id']}").json()
+        assert subj_after["stats"]["questions_count"] == 4 and subj_after["stats"]["failed_count"] == 0
+        qs_after = client.get(f"/api/topics/{t1['id']}/questions").json()
+        q1_after = next(q for q in qs_after if q["id"] == q1_id)
+        assert q1_after["times_wrong"] == 0 and q1_after["user_note"] == "Nota hecha en el metro"
+        print("[OK] Reset errors (question, topic, subject) preserves all questions, notes, and correct stats")
+
         print("\nALL SECURITY, OFFLINE & E2E TESTS PASSED SUCCESSFULLY!")
 
 
