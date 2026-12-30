@@ -9,7 +9,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: estudiatest:latest
     container_name: estudiatest
     restart: unless-stopped
     # --- Aislamiento y endurecimiento para Synology NAS ---
