@@ -265,7 +265,77 @@ def run_tests():
         assert q1_after["times_wrong"] == 0 and q1_after["user_note"] == "Nota hecha en el metro"
         print("[OK] Reset errors (question, topic, subject) preserves all questions, notes, and correct stats")
 
-        print("\nALL SECURITY, OFFLINE & E2E TESTS PASSED SUCCESSFULLY!")
+        # 12. Multiple PDFs inside the SAME topic -> separate per-PDF test session & filtering
+        pdf2 = make_pdf_bytes([
+            "TEST 2 EXTRA - TEMA 1",
+            "1. Quien sanciona y promulga las leyes?",
+            "a) El Presidente del Gobierno",
+            "b) El Rey",
+            "c) El Senado",
+            "d) El Congreso",
+            "",
+            "2. Cuantos senadores elige cada provincia peninsular?",
+            "a) Dos",
+            "b) Tres",
+            "c) Cuatro",
+            "d) Cinco",
+        ])
+        sol2 = make_pdf_bytes(["1. B", "2. C"])
+        p2 = client.post(
+            "/api/imports/parse-test",
+            data={"topic_id": str(t1["id"]), "use_ai": "false"},
+            files={
+                "test_file": ("test_tema1_bloque2.pdf", pdf2, "application/pdf"),
+                "solutions_file": ("sol_tema1_bloque2.pdf", sol2, "application/pdf"),
+            },
+        ).json()
+        doc2_id = p2["source_doc_id"]
+        client.post(
+            "/api/imports/commit",
+            json={
+                "topic_id": t1["id"],
+                "source_doc_id": doc2_id,
+                "questions": [
+                    {"question_text": q["question_text"], "options": q["options"], "correct_key": q["correct_key"]}
+                    for q in p2["questions"]
+                ],
+            },
+        )
+
+        # Topic detail now shows 2 separate PDF tests (4 questions + 2 questions)
+        t1_detail = client.get(f"/api/topics/{t1['id']}").json()
+        pdf_docs = [d for d in t1_detail["documents"] if d["questions_count"] > 0]
+        assert len(pdf_docs) == 2, pdf_docs
+        assert sorted([d["questions_count"] for d in pdf_docs]) == [2, 4]
+
+        # Filtering questions by doc2_id returns ONLY the 2 questions from PDF 2
+        doc2_qs = client.get(f"/api/topics/{t1['id']}/questions?doc_id={doc2_id}").json()
+        assert len(doc2_qs) == 2 and all(q["source_doc_name"] == "test_tema1_bloque2.pdf" for q in doc2_qs)
+
+        # Creating a test session scoped strictly to doc2_id returns ONLY PDF 2 questions
+        pdf_sess = client.post(
+            "/api/sessions",
+            json={
+                "subject_id": subj["id"],
+                "mode": "documents",
+                "doc_ids": [doc2_id],
+                "question_count": 10,
+            },
+        ).json()
+        assert pdf_sess["total_initial"] == 2 and pdf_sess["title"] == "test_tema1_bloque2.pdf"
+        assert pdf_sess["current_question"]["id"] in {q["id"] for q in doc2_qs}
+
+        # Per-document reset-stats works cleanly
+        r_doc_reset = client.post(f"/api/documents/{doc2_id}/reset-stats", json={"mode": "errors_only"})
+        assert r_doc_reset.status_code == 200 and r_doc_reset.json()["updated_questions"] == 2
+
+        # Offline snapshot includes documents and source_doc_id
+        snap2 = client.get("/api/sync/snapshot").json()
+        assert any(d["id"] == doc2_id for d in snap2["documents"])
+        assert any(q["source_doc_id"] == doc2_id for q in snap2["questions"])
+        print("[OK] Per-PDF separated tests, doc_id filtering, per-PDF reset, and offline snapshot verified")
+
+        print("\nALL SECURITY, OFFLINE, PER-PDF & E2E TESTS PASSED SUCCESSFULLY!")
 
 
 if __name__ == "__main__":

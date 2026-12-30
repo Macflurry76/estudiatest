@@ -258,17 +258,24 @@ export const api = {
     scheduleBackgroundSnapshotRefresh();
     return res;
   },
+  resetDocumentStats: async (docId, mode = 'errors_only') => {
+    requireOnline('Reiniciar fallos del documento PDF');
+    const res = await request(`/api/documents/${docId}/reset-stats`, { method: 'POST', body: { mode } });
+    scheduleBackgroundSnapshotRefresh();
+    return res;
+  },
 
-  listQuestions: (topicId, { search = '', filterBy = 'all' } = {}) =>
+  listQuestions: (topicId, { search = '', filterBy = 'all', docId = '' } = {}) =>
     withOfflineFallback(
       () => {
         const params = new URLSearchParams();
         if (search) params.set('search', search);
         if (filterBy && filterBy !== 'all') params.set('filter_by', filterBy);
+        if (docId) params.set('doc_id', String(docId));
         const qs = params.toString();
         return request(`/api/topics/${topicId}/questions${qs ? `?${qs}` : ''}`);
       },
-      () => offlineEngine.listQuestions(topicId, { search, filterBy })
+      () => offlineEngine.listQuestions(topicId, { search, filterBy, docId })
     ),
   createQuestion: async (topicId, body) => {
     requireOnline('Añadir una pregunta');

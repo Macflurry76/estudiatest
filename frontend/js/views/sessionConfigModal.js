@@ -4,9 +4,10 @@ import { closeModal, escapeHtml, openModal, showToast } from '../ui.js';
 /**
  * Opens the interactive Test Configurator modal.
  * @param {object} opts
- * @param {object} opts.subject - Subject object with id, name, topics[]
- * @param {string} opts.initialMode - 'topic' | 'mixed' | 'mistakes' | 'flagged' | 'unseen' | 'custom_topics'
+ * @param {object} opts.subject - Subject object with id, name, topics[] (each topic has documents[])
+ * @param {string} opts.initialMode - 'topic' | 'mixed' | 'documents' | 'mistakes' | 'flagged' | 'unseen' | 'custom_topics'
  * @param {number[]} opts.initialTopicIds - preselected topic ids
+ * @param {number[]} opts.initialDocIds - preselected PDF document ids
  * @param {object} opts.settings - global default study settings
  * @param {function} opts.onStart - callback(session)
  */
@@ -14,20 +15,51 @@ export function openSessionConfigModal({
   subject,
   initialMode = 'topic',
   initialTopicIds = [],
+  initialDocIds = [],
   settings = {},
   onStart,
 }) {
   const topics = subject.topics || [];
   const allTopicIds = topics.map((t) => t.id);
 
-  let scope = initialMode === 'mixed' ? 'mixed' : (initialTopicIds.length === 1 ? 'single' : 'custom');
-  if (initialTopicIds.length === 0 && topics.length > 0 && initialMode !== 'mixed') {
+  // Flatten all PDF documents with questions across the subject's topics
+  const allDocs = [];
+  topics.forEach((t) => {
+    (t.documents || []).forEach((d) => {
+      if ((d.questions_count || 0) > 0) {
+        allDocs.push({ ...d, topic_name: t.name });
+      }
+    });
+  });
+
+  let scope = 'single';
+  if (initialDocIds.length > 0 || initialMode === 'documents') {
+    scope = 'documents';
+  } else if (initialMode === 'mixed') {
+    scope = 'mixed';
+  } else if (initialTopicIds.length === 1) {
+    scope = 'single';
+  } else if (initialTopicIds.length > 1) {
+    scope = 'custom';
+  } else if (topics.length > 0) {
     scope = 'mixed';
   }
+
   let selectedTopicIds = initialTopicIds.length > 0 ? [...initialTopicIds] : [...allTopicIds];
+  let selectedDocIds = initialDocIds.length > 0
+    ? [...initialDocIds]
+    : (allDocs.length > 0 ? [allDocs[0].id] : []);
   let filterMode = ['mistakes', 'flagged', 'unseen'].includes(initialMode) ? initialMode : 'all';
 
   const getAvailableCount = () => {
+    if (scope === 'documents') {
+      const picked = allDocs.filter((d) => selectedDocIds.includes(d.id));
+      if (filterMode === 'mistakes') return picked.reduce((acc, d) => acc + (d.failed_count || 0), 0);
+      if (filterMode === 'flagged') return picked.reduce((acc, d) => acc + (d.flagged_count || 0), 0);
+      if (filterMode === 'unseen') return picked.reduce((acc, d) => acc + (d.unseen_count || 0), 0);
+      return picked.reduce((acc, d) => acc + (d.questions_count || 0), 0);
+    }
+
     const activeIds = scope === 'mixed' ? allTopicIds : selectedTopicIds;
     const filteredTopics = topics.filter((t) => activeIds.includes(t.id));
     if (filterMode === 'mistakes') return filteredTopics.reduce((acc, t) => acc + (t.failed_count || 0), 0);
@@ -38,6 +70,26 @@ export function openSessionConfigModal({
 
   const initialAvailable = getAvailableCount();
   const defaultCount = initialAvailable > 0 ? Math.min(25, initialAvailable) : 25;
+
+  const docsPickerHtml =
+    allDocs.length === 0
+      ? `<div class="alert-box" style="margin-bottom:0;">
+          Todavía no hay archivos PDF con preguntas importadas en esta asignatura. Sube un test en PDF dentro de cualquier tema para poder hacer tests separados por PDF.
+        </div>`
+      : `<div class="topic-checkbox-grid">
+          ${allDocs
+            .map(
+              (d) => `
+              <label class="checkbox-row">
+                <input type="checkbox" name="custom_doc_id" value="${d.id}" ${selectedDocIds.includes(d.id) ? 'checked' : ''} />
+                <span>
+                  <strong>📄 ${escapeHtml(d.filename)}</strong><br />
+                  <small style="color:var(--text-muted);">${escapeHtml(d.topic_name)} · ${d.questions_count} preg.${d.failed_count ? ` · ${d.failed_count} fallos` : ''}</small>
+                </span>
+              </label>`
+            )
+            .join('')}
+        </div>`;
 
   const html = `
     <div class="modal-header">
@@ -51,10 +103,11 @@ export function openSessionConfigModal({
       </div>
 
       <div class="form-group">
-        <label>Temas incluidos</label>
+        <label>Qué quieres practicar</label>
         <div class="tabs-bar" id="scope-tabs">
           <button type="button" class="tab-btn ${scope === 'single' ? 'active' : ''}" data-scope="single">Un tema</button>
           <button type="button" class="tab-btn ${scope === 'custom' ? 'active' : ''}" data-scope="custom">Varios temas</button>
+          <button type="button" class="tab-btn ${scope === 'documents' ? 'active' : ''}" data-scope="documents">Por PDF</button>
           <button type="button" class="tab-btn ${scope === 'mixed' ? 'active' : ''}" data-scope="mixed">Mezclar todos</button>
         </div>
 
@@ -81,6 +134,10 @@ export function openSessionConfigModal({
               )
               .join('')}
           </div>
+        </div>
+
+        <div id="scope-documents-wrap" style="display:${scope === 'documents' ? 'block' : 'none'};">
+          ${docsPickerHtml}
         </div>
 
         <div id="scope-mixed-wrap" style="display:${scope === 'mixed' ? 'block' : 'none'};">
@@ -204,9 +261,11 @@ export function openSessionConfigModal({
       const scopeTabs = dialog.querySelectorAll('#scope-tabs .tab-btn');
       const singleWrap = dialog.querySelector('#scope-single-wrap');
       const customWrap = dialog.querySelector('#scope-custom-wrap');
+      const docsWrap = dialog.querySelector('#scope-documents-wrap');
       const mixedWrap = dialog.querySelector('#scope-mixed-wrap');
       const singleSelect = dialog.querySelector('#single-topic-select');
       const customChecks = dialog.querySelectorAll('input[name="custom_topic_id"]');
+      const docChecks = dialog.querySelectorAll('input[name="custom_doc_id"]');
       const filterSelect = dialog.querySelector('#filter-mode-select');
       const countInput = dialog.querySelector('#question-count-input');
       const availBadge = dialog.querySelector('#available-count-badge');
@@ -223,6 +282,10 @@ export function openSessionConfigModal({
           selectedTopicIds = singleSelect.value ? [Number(singleSelect.value)] : [];
         } else if (scope === 'custom') {
           selectedTopicIds = Array.from(customChecks)
+            .filter((c) => c.checked)
+            .map((c) => Number(c.value));
+        } else if (scope === 'documents') {
+          selectedDocIds = Array.from(docChecks)
             .filter((c) => c.checked)
             .map((c) => Number(c.value));
         } else {
@@ -252,6 +315,7 @@ export function openSessionConfigModal({
           scopeTabs.forEach((b) => b.classList.toggle('active', b === btn));
           singleWrap.style.display = scope === 'single' ? 'block' : 'none';
           customWrap.style.display = scope === 'custom' ? 'block' : 'none';
+          docsWrap.style.display = scope === 'documents' ? 'block' : 'none';
           mixedWrap.style.display = scope === 'mixed' ? 'block' : 'none';
           refreshAvailability();
         });
@@ -259,6 +323,7 @@ export function openSessionConfigModal({
 
       singleSelect.addEventListener('change', refreshAvailability);
       customChecks.forEach((c) => c.addEventListener('change', refreshAvailability));
+      docChecks.forEach((c) => c.addEventListener('change', refreshAvailability));
       filterSelect.addEventListener('change', refreshAvailability);
       countInput.addEventListener('input', refreshAvailability);
       allowCycleCheck.addEventListener('change', refreshAvailability);
@@ -294,13 +359,25 @@ export function openSessionConfigModal({
         startBtn.disabled = true;
         startBtn.textContent = 'Preparando test...';
 
-        let apiMode = scope === 'mixed' ? 'mixed' : (scope === 'single' ? 'topic' : 'custom_topics');
+        let apiMode =
+          scope === 'mixed'
+            ? 'mixed'
+            : scope === 'documents'
+              ? 'documents'
+              : scope === 'single'
+                ? 'topic'
+                : 'custom_topics';
         if (filterMode !== 'all') apiMode = filterMode;
+
+        const chosenDocIds = scope === 'documents' ? selectedDocIds : [];
+        const chosenTopicIds =
+          scope === 'mixed' || scope === 'documents' ? [] : selectedTopicIds;
 
         const payload = {
           subject_id: subject.id,
           mode: apiMode,
-          topic_ids: scope === 'mixed' ? [] : selectedTopicIds,
+          topic_ids: chosenTopicIds,
+          doc_ids: chosenDocIds,
           question_count: Math.max(1, Number(countInput.value) || 25),
           selection_strategy: dialog.querySelector('#strategy-select').value,
           repeat_wrong: repeatCheck.checked && !examCheck.checked,

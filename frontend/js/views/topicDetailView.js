@@ -6,16 +6,84 @@ import { openSessionConfigModal } from './sessionConfigModal.js';
 export async function renderTopicDetailView(root, topicId, navigate) {
   let currentFilter = 'all';
   let currentSearch = '';
+  let currentDocId = '';
 
   const loadAll = async () => {
-    const [topic, subject, settings, questions] = await Promise.all([
-      api.getTopic(topicId),
-      api.getTopic(topicId).then((t) => api.getSubject(t.subject_id)),
+    const topic = await api.getTopic(topicId);
+    const [subject, settings, questions] = await Promise.all([
+      api.getSubject(topic.subject_id),
       api.getSettings(),
-      api.listQuestions(topicId, { search: currentSearch, filterBy: currentFilter }),
+      api.listQuestions(topicId, { search: currentSearch, filterBy: currentFilter, docId: currentDocId }),
     ]);
 
     const st = topic.stats;
+    const pdfTests = (topic.documents || []).filter((d) => (d.questions_count || 0) > 0);
+
+    const pdfTestsSection =
+      pdfTests.length > 0
+        ? `
+        <div class="section-heading" style="margin-top:6px;">
+          <h2>Tests por documento PDF (${pdfTests.length})</h2>
+        </div>
+        <div class="topics-list" style="margin-bottom:22px;">
+          ${pdfTests
+            .map(
+              (d) => `
+              <div class="topic-row ${String(currentDocId) === String(d.id) ? 'doc-row-selected' : ''}">
+                <div class="topic-main" data-filter-doc="${d.id}">
+                  <h3 class="topic-name" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span>📄 ${escapeHtml(d.filename)}</span>
+                    <span class="badge">${d.doc_type === 'syllabus' ? 'Temario' : 'PDF Test'}</span>
+                  </h3>
+                  <div class="topic-meta">
+                    <span><strong>${d.questions_count}</strong> preguntas</span>
+                    ${
+                      d.accuracy_pct !== null
+                        ? `<span>Precisión: <strong>${d.accuracy_pct}%</strong></span>
+                           <span title="Dominio (≥2 aciertos seguidos)">
+                             <span class="progress-mini"><span style="width:${d.mastery_pct}%;"></span></span> ${d.mastery_pct}%
+                           </span>`
+                        : `<span>Sin practicar aún</span>`
+                    }
+                    ${d.failed_count > 0 ? `<span class="badge badge-danger">${d.failed_count} fallos</span>` : ''}
+                    ${d.flagged_count > 0 ? `<span class="badge badge-warning">${d.flagged_count} dudosas</span>` : ''}
+                  </div>
+                </div>
+                <div class="topic-actions">
+                  <button class="btn btn-primary btn-sm" data-quiz-doc="${d.id}">Hacer test</button>
+                  <button class="btn btn-secondary btn-sm" data-filter-doc="${d.id}">
+                    ${String(currentDocId) === String(d.id) ? 'Viendo este PDF' : 'Ver preguntas'}
+                  </button>
+                  ${
+                    d.failed_count > 0 || d.answered_count > 0 || d.flagged_count > 0
+                      ? `<button class="btn btn-ghost btn-sm" data-reset-doc="${d.id}" title="Limpiar fallos o reiniciar progreso de este PDF">Reiniciar fallos</button>`
+                      : ''
+                  }
+                </div>
+              </div>`
+            )
+            .join('')}
+        </div>`
+        : '';
+
+    const docFilterSelect =
+      pdfTests.length > 0
+        ? `
+        <select class="form-control" id="q-doc-filter" style="width:auto; max-width:260px;" aria-label="Filtrar por documento PDF">
+          <option value="" ${currentDocId === '' ? 'selected' : ''}>Todos los PDFs del tema (${st.questions_count})</option>
+          ${pdfTests
+            .map(
+              (d) =>
+                `<option value="${d.id}" ${String(currentDocId) === String(d.id) ? 'selected' : ''}>📄 ${escapeHtml(d.filename)} (${d.questions_count})</option>`
+            )
+            .join('')}
+          ${
+            topic.manual_questions_count > 0
+              ? `<option value="manual" ${currentDocId === 'manual' ? 'selected' : ''}>Preguntas manuales / pegadas (${topic.manual_questions_count})</option>`
+              : ''
+          }
+        </select>`
+        : '';
 
     root.innerHTML = `
       <div class="breadcrumbs">
@@ -33,7 +101,7 @@ export async function renderTopicDetailView(root, topicId, navigate) {
         </div>
         <div class="header-actions">
           <button class="btn btn-primary" id="btn-topic-start-test" ${st.questions_count === 0 ? 'disabled' : ''}>
-            Hacer test de este tema
+            Hacer test de todo el tema
           </button>
           <button class="btn btn-secondary" id="btn-upload-test">Subir Test + Soluciones (PDF)</button>
           <button class="btn btn-soft" id="btn-upload-syllabus">Generar desde Temario (PDF)</button>
@@ -64,18 +132,20 @@ export async function renderTopicDetailView(root, topicId, navigate) {
         </div>
       </div>
 
+      ${pdfTestsSection}
+
       ${
         topic.documents.length > 0
           ? `
           <details class="details-toggle" style="margin-bottom:18px;">
-            <summary>Archivos subidos a este tema (${topic.documents.length})</summary>
+            <summary>Historial de archivos subidos a este tema (${topic.documents.length})</summary>
             <div style="display:flex; flex-direction:column; gap:6px; font-size:13.5px;">
               ${topic.documents
                 .map(
                   (d) => `
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span><strong>${escapeHtml(d.filename)}</strong> <span class="badge">${d.doc_type === 'test' ? 'Test' : d.doc_type === 'solutions' ? 'Soluciones' : 'Temario'}</span></span>
-                    <span style="color:var(--text-muted);">${Math.round(d.extracted_chars / 1000)}k caracteres · ${formatDateShort(d.created_at)}</span>
+                    <span style="color:var(--text-muted);">${Math.round((d.extracted_chars || 0) / 1000)}k caracteres · ${formatDateShort(d.created_at)}</span>
                   </div>`
                 )
                 .join('')}
@@ -83,6 +153,10 @@ export async function renderTopicDetailView(root, topicId, navigate) {
           </details>`
           : ''
       }
+
+      <div class="section-heading" id="question-bank-heading">
+        <h2>Banco de preguntas${currentDocId ? ' (filtrado por documento)' : ''}</h2>
+      </div>
 
       <div class="toolbar">
         <div class="filter-pills" id="q-filters">
@@ -93,7 +167,8 @@ export async function renderTopicDetailView(root, topicId, navigate) {
           <button class="pill-btn ${currentFilter === 'mastered' ? 'active' : ''}" data-filter="mastered">Dominadas (${st.mastered_count})</button>
         </div>
 
-        <div style="display:flex; align-items:center; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          ${docFilterSelect}
           <input type="search" class="search-input" id="q-search-input" value="${escapeHtml(currentSearch)}" placeholder="Buscar en preguntas..." />
           ${
             st.answered_count > 0 || st.failed_count > 0 || st.flagged_count > 0
@@ -129,7 +204,8 @@ export async function renderTopicDetailView(root, topicId, navigate) {
                   <article class="question-bank-item">
                     <div class="qbank-header">
                       <div class="qbank-stem">${idx + 1}. ${escapeHtml(q.question_text)}</div>
-                      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0; flex-wrap:wrap;">
+                        ${q.source_doc_name && !currentDocId ? `<span class="badge">📄 ${escapeHtml(q.source_doc_name)}</span>` : ''}
                         ${q.is_flagged ? '<span class="badge badge-warning">🚩 Dudosa</span>' : ''}
                         ${q.last_result === 'wrong' ? '<span class="badge badge-danger">Última: Fallo</span>' : ''}
                         ${q.consecutive_correct >= 2 ? '<span class="badge badge-success">Dominada</span>' : ''}
@@ -174,6 +250,51 @@ export async function renderTopicDetailView(root, topicId, navigate) {
         settings,
         onStart: (session) => navigate(`/sessions/${session.id}`),
       });
+    });
+
+    root.querySelectorAll('[data-quiz-doc]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openSessionConfigModal({
+          subject,
+          initialMode: 'documents',
+          initialDocIds: [Number(btn.dataset.quizDoc)],
+          settings,
+          onStart: (session) => navigate(`/sessions/${session.id}`),
+        });
+      });
+    });
+
+    root.querySelectorAll('[data-filter-doc]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const docVal = String(el.dataset.filterDoc);
+        currentDocId = currentDocId === docVal ? '' : docVal;
+        await loadAll();
+        document.getElementById('question-bank-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+
+    root.querySelectorAll('[data-reset-doc]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const doc = pdfTests.find((d) => d.id === Number(btn.dataset.resetDoc));
+        if (!doc) return;
+        openResetStatsModal({
+          title: doc.filename,
+          failedCount: doc.failed_count,
+          flaggedCount: doc.flagged_count,
+          onConfirm: async (mode) => {
+            await api.resetDocumentStats(doc.id, mode);
+            showToast(`Estadísticas de "${doc.filename}" actualizadas.`, 'success');
+            loadAll();
+          },
+        });
+      });
+    });
+
+    root.querySelector('#q-doc-filter')?.addEventListener('change', (e) => {
+      currentDocId = e.target.value;
+      loadAll();
     });
 
     const openImport = (tab) => {

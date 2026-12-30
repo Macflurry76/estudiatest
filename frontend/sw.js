@@ -1,4 +1,4 @@
-const CACHE_NAME = 'estudiatest-shell-v1.3';
+const CACHE_NAME = 'estudiatest-shell-v1.4';
 
 const SHELL_ASSETS = [
   '/',

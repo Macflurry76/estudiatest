@@ -239,6 +239,7 @@ def row_to_question(row: sqlite3.Row) -> Dict[str, Any]:
         "user_note": row["user_note"],
         "is_flagged": bool(row["is_flagged"]),
         "source_doc_id": row["source_doc_id"],
+        "source_doc_name": row["source_doc_name"] if "source_doc_name" in row.keys() else None,
         "times_answered": row["times_answered"],
         "times_correct": row["times_correct"],
         "times_wrong": row["times_wrong"],

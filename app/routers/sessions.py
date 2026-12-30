@@ -219,24 +219,52 @@ def create_session(payload: SessionCreateRequest) -> Dict[str, Any]:
         if not topic_ids:
             raise HTTPException(status_code=400, detail="No hay temas disponibles en esta asignatura.")
 
-        placeholders = ",".join("?" for _ in topic_ids)
-        extra_clause = ""
-        if payload.mode == "mistakes":
-            extra_clause = "AND q.times_wrong > 0 AND (q.last_result = 'wrong' OR q.consecutive_correct = 0)"
-        elif payload.mode == "flagged":
-            extra_clause = "AND q.is_flagged = 1"
-        elif payload.mode == "unseen":
-            extra_clause = "AND q.times_answered = 0"
+        doc_ids = list(dict.fromkeys(payload.doc_ids))
+        doc_names: List[str] = []
+        if doc_ids:
+            doc_ph = ",".join("?" for _ in doc_ids)
+            cur.execute(
+                f"""
+                SELECT d.id, d.filename, d.topic_id
+                FROM documents d
+                JOIN topics t ON t.id = d.topic_id
+                WHERE t.subject_id = ? AND d.id IN ({doc_ph})
+                ORDER BY d.created_at ASC, d.id ASC
+                """,
+                [payload.subject_id] + doc_ids,
+            )
+            doc_rows = cur.fetchall()
+            doc_ids = [d["id"] for d in doc_rows]
+            doc_names = [d["filename"] for d in doc_rows]
+            if not doc_ids:
+                raise HTTPException(status_code=400, detail="No se encontraron los documentos PDF seleccionados.")
 
+        placeholders = ",".join("?" for _ in topic_ids)
+        where_clauses = [f"q.topic_id IN ({placeholders})"]
+        query_params: List[Any] = list(topic_ids)
+
+        if doc_ids:
+            doc_ph = ",".join("?" for _ in doc_ids)
+            where_clauses.append(f"q.source_doc_id IN ({doc_ph})")
+            query_params.extend(doc_ids)
+
+        if payload.mode == "mistakes":
+            where_clauses.append("q.times_wrong > 0 AND (q.last_result = 'wrong' OR q.consecutive_correct = 0)")
+        elif payload.mode == "flagged":
+            where_clauses.append("q.is_flagged = 1")
+        elif payload.mode == "unseen":
+            where_clauses.append("q.times_answered = 0")
+
+        where_sql = " AND ".join(where_clauses)
         cur.execute(
             f"""
             SELECT q.*, t.name AS topic_name
             FROM questions q
             JOIN topics t ON t.id = q.topic_id
-            WHERE q.topic_id IN ({placeholders}) {extra_clause}
+            WHERE {where_sql}
             ORDER BY q.id ASC
             """,
-            topic_ids,
+            query_params,
         )
         available_rows = cur.fetchall()
 
@@ -245,7 +273,7 @@ def create_session(payload: SessionCreateRequest) -> Dict[str, Any]:
                 "mistakes": "No tienes preguntas falladas pendientes en esta selección. ¡Buen trabajo!",
                 "flagged": "No hay preguntas marcadas como dudosas en esta selección.",
                 "unseen": "Ya has respondido todas las preguntas disponibles en esta selección.",
-            }.get(payload.mode, "No hay preguntas cargadas en los temas seleccionados.")
+            }.get(payload.mode, "No hay preguntas cargadas en la selección elegida.")
             raise HTTPException(status_code=400, detail=mode_msg)
 
         selected = _select_questions(
@@ -266,16 +294,24 @@ def create_session(payload: SessionCreateRequest) -> Dict[str, Any]:
             for r in selected
         ]
 
+        scope_label = (
+            doc_names[0]
+            if len(doc_names) == 1
+            else (f"{len(doc_names)} PDFs" if len(doc_names) > 1 else (topic_names[0] if len(topic_names) == 1 else subject["name"]))
+        )
+
         if payload.title and payload.title.strip():
             title = payload.title.strip()
         elif payload.mode == "mixed":
             title = f"Mezcla total · {subject['name']}"
         elif payload.mode == "mistakes":
-            title = f"Repaso de fallos · {topic_names[0] if len(topic_names) == 1 else subject['name']}"
+            title = f"Repaso de fallos · {scope_label}"
         elif payload.mode == "flagged":
-            title = f"Preguntas dudosas · {topic_names[0] if len(topic_names) == 1 else subject['name']}"
+            title = f"Preguntas dudosas · {scope_label}"
         elif payload.mode == "unseen":
-            title = f"Preguntas nuevas · {topic_names[0] if len(topic_names) == 1 else subject['name']}"
+            title = f"Preguntas nuevas · {scope_label}"
+        elif doc_names:
+            title = doc_names[0] if len(doc_names) == 1 else f"Mezcla ({len(doc_names)} PDFs) · {subject['name']}"
         elif len(topic_names) == 1:
             title = topic_names[0]
         else:
@@ -284,6 +320,7 @@ def create_session(payload: SessionCreateRequest) -> Dict[str, Any]:
         config = {
             "requested_count": payload.question_count,
             "available_count": len(available_rows),
+            "doc_ids": doc_ids,
             "selection_strategy": payload.selection_strategy,
             "repeat_wrong": payload.repeat_wrong,
             "repeat_delay": payload.repeat_delay,

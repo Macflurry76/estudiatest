@@ -72,7 +72,16 @@ def _build_snapshot(username: str) -> Dict[str, Any]:
 
         cur.execute(
             """
-            SELECT id, topic_id, question_text, options_json, correct_key, explanation,
+            SELECT id, topic_id, filename, doc_type, extracted_chars, created_at
+            FROM documents
+            ORDER BY created_at ASC, id ASC
+            """
+        )
+        documents = [dict(r) for r in cur.fetchall()]
+
+        cur.execute(
+            """
+            SELECT id, topic_id, source_doc_id, question_text, options_json, correct_key, explanation,
                    user_note, is_flagged, times_answered, times_correct, times_wrong,
                    consecutive_correct, last_result, last_answered_at, created_at
             FROM questions
@@ -85,6 +94,7 @@ def _build_snapshot(username: str) -> Dict[str, Any]:
                 {
                     "id": r["id"],
                     "topic_id": r["topic_id"],
+                    "source_doc_id": r["source_doc_id"],
                     "question_text": r["question_text"],
                     "options": json.loads(r["options_json"]),
                     "correct_key": r["correct_key"],
@@ -107,6 +117,7 @@ def _build_snapshot(username: str) -> Dict[str, Any]:
         "settings": safe_study_settings,
         "subjects": subjects,
         "topics": topics,
+        "documents": documents,
         "questions": questions,
     }
 

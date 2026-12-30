@@ -126,6 +126,31 @@ export const offlineEngine = {
     let totalCorrect = 0;
     let totalAttempts = 0;
 
+    const allDocs = snap.documents || [];
+    const buildTopicDocs = (topicId) =>
+      allDocs
+        .filter((d) => d.topic_id === topicId && (d.doc_type === 'test' || d.doc_type === 'syllabus'))
+        .map((d) => {
+          const dqs = snap.questions.filter((q) => q.source_doc_id === d.id);
+          const dCnt = dqs.length;
+          const dAns = dqs.filter((q) => (q.times_answered || 0) > 0).length;
+          const dMast = dqs.filter((q) => (q.consecutive_correct || 0) >= 2).length;
+          const dCorr = dqs.reduce((a, q) => a + (q.times_correct || 0), 0);
+          const dAtt = dqs.reduce((a, q) => a + (q.times_answered || 0), 0);
+          return {
+            ...d,
+            questions_count: dCnt,
+            answered_count: dAns,
+            unseen_count: dCnt - dAns,
+            failed_count: dqs.filter(isFailedQuestion).length,
+            flagged_count: dqs.filter((q) => q.is_flagged).length,
+            mastered_count: dMast,
+            accuracy_pct: dAtt > 0 ? Math.round((dCorr / dAtt) * 1000) / 10 : null,
+            mastery_pct: dCnt > 0 ? Math.round((dMast / dCnt) * 1000) / 10 : 0.0,
+          };
+        })
+        .filter((d) => d.questions_count > 0);
+
     const topics = topicsRaw.map((t) => {
       const qs = snap.questions.filter((q) => q.topic_id === t.id);
       const qCnt = qs.length;
@@ -154,6 +179,7 @@ export const offlineEngine = {
         mastered_count: mastered,
         accuracy_pct: att > 0 ? Math.round((corr / att) * 1000) / 10 : null,
         mastery_pct: qCnt > 0 ? Math.round((mastered / qCnt) * 1000) / 10 : 0.0,
+        documents: buildTopicDocs(t.id),
       };
     });
 
@@ -208,10 +234,33 @@ export const offlineEngine = {
     const corr = qs.reduce((a, q) => a + (q.times_correct || 0), 0);
     const att = qs.reduce((a, q) => a + (q.times_answered || 0), 0);
 
+    const docs = (snap.documents || [])
+      .filter((d) => d.topic_id === tid)
+      .map((d) => {
+        const dqs = qs.filter((q) => q.source_doc_id === d.id);
+        const dCnt = dqs.length;
+        const dAns = dqs.filter((q) => (q.times_answered || 0) > 0).length;
+        const dMast = dqs.filter((q) => (q.consecutive_correct || 0) >= 2).length;
+        const dCorr = dqs.reduce((a, q) => a + (q.times_correct || 0), 0);
+        const dAtt = dqs.reduce((a, q) => a + (q.times_answered || 0), 0);
+        return {
+          ...d,
+          questions_count: dCnt,
+          answered_count: dAns,
+          unseen_count: dCnt - dAns,
+          failed_count: dqs.filter(isFailedQuestion).length,
+          flagged_count: dqs.filter((q) => q.is_flagged).length,
+          mastered_count: dMast,
+          accuracy_pct: dAtt > 0 ? Math.round((dCorr / dAtt) * 1000) / 10 : null,
+          mastery_pct: dCnt > 0 ? Math.round((dMast / dCnt) * 1000) / 10 : 0.0,
+        };
+      });
+
     return {
       ...topic,
       subject_name: subject?.name || '',
       subject_color: subject?.color || '#1D4E78',
+      manual_questions_count: qs.filter((q) => !q.source_doc_id).length,
       stats: {
         questions_count: qCnt,
         answered_count: answered,
@@ -222,15 +271,23 @@ export const offlineEngine = {
         accuracy_pct: att > 0 ? Math.round((corr / att) * 1000) / 10 : null,
         mastery_pct: qCnt > 0 ? Math.round((mastered / qCnt) * 1000) / 10 : 0.0,
       },
-      documents: [],
+      documents: docs,
     };
   },
 
-  async listQuestions(topicId, { search = '', filterBy = 'all' } = {}) {
+  async listQuestions(topicId, { search = '', filterBy = 'all', docId = '' } = {}) {
     const tid = Number(topicId);
     const snap = await requireSnapshot();
     const topic = snap.topics.find((t) => t.id === tid);
+    const docMap = new Map((snap.documents || []).map((d) => [d.id, d.filename]));
     let qs = snap.questions.filter((q) => q.topic_id === tid);
+
+    if (docId === 'manual') {
+      qs = qs.filter((q) => !q.source_doc_id);
+    } else if (docId && /^\d+$/.test(String(docId))) {
+      const targetDoc = Number(docId);
+      qs = qs.filter((q) => q.source_doc_id === targetDoc);
+    }
 
     if (filterBy === 'failed') qs = qs.filter(isFailedQuestion);
     else if (filterBy === 'flagged') qs = qs.filter((q) => q.is_flagged);
@@ -248,7 +305,11 @@ export const offlineEngine = {
       );
     }
 
-    return qs.map((q) => ({ ...q, topic_name: topic?.name || '' }));
+    return qs.map((q) => ({
+      ...q,
+      topic_name: topic?.name || '',
+      source_doc_name: q.source_doc_id ? docMap.get(q.source_doc_id) || null : null,
+    }));
   },
 
   async updateQuestion(questionId, updates) {
@@ -351,6 +412,15 @@ export const offlineEngine = {
     const topicIdSet = new Set(topics.map((t) => t.id));
     let available = snap.questions.filter((q) => topicIdSet.has(q.topic_id));
 
+    const docIds = Array.isArray(payload.doc_ids) ? [...new Set(payload.doc_ids.map(Number))] : [];
+    const docNames = [];
+    if (docIds.length > 0) {
+      const docSet = new Set(docIds);
+      const matchedDocs = (snap.documents || []).filter((d) => docSet.has(d.id) && topicIdSet.has(d.topic_id));
+      matchedDocs.forEach((d) => docNames.push(d.filename));
+      available = available.filter((q) => docSet.has(q.source_doc_id));
+    }
+
     if (payload.mode === 'mistakes') available = available.filter(isFailedQuestion);
     else if (payload.mode === 'flagged') available = available.filter((q) => q.is_flagged);
     else if (payload.mode === 'unseen') available = available.filter((q) => (q.times_answered || 0) === 0);
@@ -361,7 +431,7 @@ export const offlineEngine = {
         flagged: 'No hay preguntas marcadas como dudosas en esta selección.',
         unseen: 'Ya has respondido todas las preguntas disponibles en esta selección.',
       };
-      throw new Error(msgs[payload.mode] || 'No hay preguntas disponibles en los temas seleccionados.');
+      throw new Error(msgs[payload.mode] || 'No hay preguntas disponibles en la selección elegida.');
     }
 
     const selected = selectQuestions(
@@ -379,12 +449,22 @@ export const offlineEngine = {
       option_order: buildOptionOrder(q.options, Boolean(payload.shuffle_options)),
     }));
 
+    const scopeLabel =
+      docNames.length === 1
+        ? docNames[0]
+        : docNames.length > 1
+          ? `${docNames.length} PDFs`
+          : topics.length === 1
+            ? topics[0].name
+            : subject.name;
+
     let title = payload.title?.trim();
     if (!title) {
       if (payload.mode === 'mixed') title = `Mezcla total · ${subject.name}`;
-      else if (payload.mode === 'mistakes') title = `Repaso de fallos · ${topics.length === 1 ? topics[0].name : subject.name}`;
-      else if (payload.mode === 'flagged') title = `Preguntas dudosas · ${topics.length === 1 ? topics[0].name : subject.name}`;
-      else if (payload.mode === 'unseen') title = `Preguntas nuevas · ${topics.length === 1 ? topics[0].name : subject.name}`;
+      else if (payload.mode === 'mistakes') title = `Repaso de fallos · ${scopeLabel}`;
+      else if (payload.mode === 'flagged') title = `Preguntas dudosas · ${scopeLabel}`;
+      else if (payload.mode === 'unseen') title = `Preguntas nuevas · ${scopeLabel}`;
+      else if (docNames.length > 0) title = docNames.length === 1 ? docNames[0] : `Mezcla (${docNames.length} PDFs) · ${subject.name}`;
       else if (topics.length === 1) title = topics[0].name;
       else title = `Mezcla (${topics.length} temas) · ${subject.name}`;
     }
@@ -402,6 +482,7 @@ export const offlineEngine = {
       config: {
         requested_count: Number(payload.question_count) || 25,
         available_count: available.length,
+        doc_ids: docIds,
         selection_strategy: payload.selection_strategy || 'smart',
         repeat_wrong: payload.repeat_wrong !== false,
         repeat_delay: Number(payload.repeat_delay) || 3,

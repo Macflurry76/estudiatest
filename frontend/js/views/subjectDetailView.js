@@ -25,6 +25,7 @@ export async function renderSubjectDetailView(root, subjectId, navigate) {
                 <h3 class="topic-name">${escapeHtml(t.name)}</h3>
                 <div class="topic-meta">
                   <span><strong>${t.questions_count}</strong> preguntas</span>
+                  ${t.documents?.length ? `<span>📄 <strong>${t.documents.length}</strong> ${t.documents.length === 1 ? 'PDF' : 'PDFs'}</span>` : ''}
                   ${
                     t.accuracy_pct !== null
                       ? `<span>Precisión: <strong>${t.accuracy_pct}%</strong></span>

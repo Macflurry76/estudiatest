@@ -595,6 +595,11 @@ a {
   box-shadow: var(--shadow-sm);
 }
 
+.topic-row.doc-row-selected {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
 .topic-main {
   flex: 1;
   min-width: 240px;

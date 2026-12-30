@@ -104,6 +104,34 @@ def get_subject_detail(subject_id: int) -> Dict[str, Any]:
 
         cur.execute(
             """
+            SELECT
+                d.id,
+                d.topic_id,
+                d.filename,
+                d.doc_type,
+                d.created_at,
+                COUNT(q.id) AS questions_count,
+                SUM(CASE WHEN q.times_answered > 0 THEN 1 ELSE 0 END) AS answered_count,
+                SUM(CASE WHEN q.times_answered = 0 THEN 1 ELSE 0 END) AS unseen_count,
+                SUM(CASE WHEN q.times_wrong > 0 AND (q.last_result = 'wrong' OR q.consecutive_correct = 0) THEN 1 ELSE 0 END) AS failed_count,
+                SUM(CASE WHEN q.is_flagged = 1 THEN 1 ELSE 0 END) AS flagged_count,
+                SUM(CASE WHEN q.consecutive_correct >= 2 THEN 1 ELSE 0 END) AS mastered_count,
+                COALESCE(SUM(q.times_correct), 0) AS total_correct,
+                COALESCE(SUM(q.times_answered), 0) AS total_attempts
+            FROM documents d
+            JOIN topics t ON t.id = d.topic_id
+            LEFT JOIN questions q ON q.source_doc_id = d.id
+            WHERE t.subject_id = ? AND d.doc_type IN ('test', 'syllabus')
+            GROUP BY d.id
+            HAVING COUNT(q.id) > 0
+            ORDER BY d.created_at ASC, d.id ASC
+            """,
+            (subject_id,),
+        )
+        doc_rows = cur.fetchall()
+
+        cur.execute(
+            """
             SELECT id, title, mode, status, total_initial, current_index,
                    correct_count, wrong_count, blank_count, repeated_correct_count,
                    elapsed_seconds, started_at, completed_at, queue_json
@@ -115,6 +143,29 @@ def get_subject_detail(subject_id: int) -> Dict[str, Any]:
             (subject_id,),
         )
         session_rows = cur.fetchall()
+
+    docs_by_topic: Dict[int, List[Dict[str, Any]]] = {}
+    for d in doc_rows:
+        d_q = d["questions_count"] or 0
+        d_att = d["total_attempts"] or 0
+        d_corr = d["total_correct"] or 0
+        docs_by_topic.setdefault(d["topic_id"], []).append(
+            {
+                "id": d["id"],
+                "topic_id": d["topic_id"],
+                "filename": d["filename"],
+                "doc_type": d["doc_type"],
+                "created_at": d["created_at"],
+                "questions_count": d_q,
+                "answered_count": d["answered_count"] or 0,
+                "unseen_count": d["unseen_count"] or 0,
+                "failed_count": d["failed_count"] or 0,
+                "flagged_count": d["flagged_count"] or 0,
+                "mastered_count": d["mastered_count"] or 0,
+                "accuracy_pct": round((d_corr / d_att) * 100, 1) if d_att > 0 else None,
+                "mastery_pct": round(((d["mastered_count"] or 0) / d_q) * 100, 1) if d_q > 0 else 0.0,
+            }
+        )
 
     topics = []
     total_q = 0
@@ -154,6 +205,7 @@ def get_subject_detail(subject_id: int) -> Dict[str, Any]:
                 "mastered_count": t["mastered_count"] or 0,
                 "accuracy_pct": accuracy,
                 "mastery_pct": mastery,
+                "documents": docs_by_topic.get(t["id"], []),
             }
         )
 

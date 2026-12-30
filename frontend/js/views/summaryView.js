@@ -176,6 +176,7 @@ export async function renderSummaryView(root, sessionId, navigate) {
           subject,
           initialMode: 'mistakes',
           initialTopicIds: summary.topic_ids || [],
+          initialDocIds: summary.config?.doc_ids || [],
           settings,
           onStart: (session) => navigate(`/sessions/${session.id}`),
         });
@@ -186,10 +187,12 @@ export async function renderSummaryView(root, sessionId, navigate) {
 
     root.querySelector('#btn-new-session-same')?.addEventListener('click', async () => {
       const subject = await api.getSubject(summary.subject_id);
+      const docIds = summary.config?.doc_ids || [];
       openSessionConfigModal({
         subject,
-        initialMode: summary.mode === 'mixed' ? 'mixed' : 'custom_topics',
+        initialMode: docIds.length > 0 ? 'documents' : (summary.mode === 'mixed' ? 'mixed' : 'custom_topics'),
         initialTopicIds: summary.topic_ids || [],
+        initialDocIds: docIds,
         settings,
         onStart: (session) => navigate(`/sessions/${session.id}`),
       });

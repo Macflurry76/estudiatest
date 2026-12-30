@@ -61,9 +61,10 @@ class SessionCreateRequest(BaseModel):
     subject_id: int
     mode: str = Field(
         default="topic",
-        description="topic | custom_topics | mixed | mistakes | flagged | unseen",
+        description="topic | custom_topics | documents | mixed | mistakes | flagged | unseen",
     )
     topic_ids: List[int] = Field(default_factory=list)
+    doc_ids: List[int] = Field(default_factory=list)
     question_count: int = Field(default=25, ge=1, le=2000)
     selection_strategy: str = Field(
         default="smart",

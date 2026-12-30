@@ -67,14 +67,60 @@ def get_topic(topic_id: int) -> Dict[str, Any]:
 
         cur.execute(
             """
-            SELECT id, filename, doc_type, extracted_chars, created_at
-            FROM documents
-            WHERE topic_id = ?
-            ORDER BY created_at DESC
+            SELECT
+                d.id,
+                d.topic_id,
+                d.filename,
+                d.doc_type,
+                d.extracted_chars,
+                d.created_at,
+                COUNT(q.id) AS questions_count,
+                SUM(CASE WHEN q.times_answered > 0 THEN 1 ELSE 0 END) AS answered_count,
+                SUM(CASE WHEN q.times_answered = 0 THEN 1 ELSE 0 END) AS unseen_count,
+                SUM(CASE WHEN q.times_wrong > 0 AND (q.last_result = 'wrong' OR q.consecutive_correct = 0) THEN 1 ELSE 0 END) AS failed_count,
+                SUM(CASE WHEN q.is_flagged = 1 THEN 1 ELSE 0 END) AS flagged_count,
+                SUM(CASE WHEN q.consecutive_correct >= 2 THEN 1 ELSE 0 END) AS mastered_count,
+                COALESCE(SUM(q.times_correct), 0) AS total_correct,
+                COALESCE(SUM(q.times_answered), 0) AS total_attempts
+            FROM documents d
+            LEFT JOIN questions q ON q.source_doc_id = d.id
+            WHERE d.topic_id = ?
+            GROUP BY d.id
+            ORDER BY d.created_at ASC, d.id ASC
             """,
             (topic_id,),
         )
-        docs = [dict(d) for d in cur.fetchall()]
+        raw_docs = cur.fetchall()
+
+        cur.execute(
+            "SELECT COUNT(*) AS cnt FROM questions WHERE topic_id = ? AND source_doc_id IS NULL",
+            (topic_id,),
+        )
+        manual_questions_count = cur.fetchone()["cnt"]
+
+    docs = []
+    for d in raw_docs:
+        d_q = d["questions_count"] or 0
+        d_att = d["total_attempts"] or 0
+        d_corr = d["total_correct"] or 0
+        docs.append(
+            {
+                "id": d["id"],
+                "topic_id": d["topic_id"],
+                "filename": d["filename"],
+                "doc_type": d["doc_type"],
+                "extracted_chars": d["extracted_chars"],
+                "created_at": d["created_at"],
+                "questions_count": d_q,
+                "answered_count": d["answered_count"] or 0,
+                "unseen_count": d["unseen_count"] or 0,
+                "failed_count": d["failed_count"] or 0,
+                "flagged_count": d["flagged_count"] or 0,
+                "mastered_count": d["mastered_count"] or 0,
+                "accuracy_pct": round((d_corr / d_att) * 100, 1) if d_att > 0 else None,
+                "mastery_pct": round(((d["mastered_count"] or 0) / d_q) * 100, 1) if d_q > 0 else 0.0,
+            }
+        )
 
     attempts = st["total_attempts"] or 0
     q_cnt = st["questions_count"] or 0
@@ -87,6 +133,7 @@ def get_topic(topic_id: int) -> Dict[str, Any]:
         "description": topic["description"],
         "sort_order": topic["sort_order"],
         "created_at": topic["created_at"],
+        "manual_questions_count": manual_questions_count,
         "stats": {
             "questions_count": q_cnt,
             "answered_count": st["answered_count"] or 0,
@@ -136,9 +183,16 @@ def list_topic_questions(
     topic_id: int,
     search: Optional[str] = Query(default=None),
     filter_by: str = Query(default="all"),
+    doc_id: Optional[str] = Query(default=None),
 ) -> List[Dict[str, Any]]:
     clauses = ["q.topic_id = ?"]
     params: List[Any] = [topic_id]
+
+    if doc_id == "manual":
+        clauses.append("q.source_doc_id IS NULL")
+    elif doc_id and doc_id.isdigit():
+        clauses.append("q.source_doc_id = ?")
+        params.append(int(doc_id))
 
     if filter_by == "failed":
         clauses.append("q.times_wrong > 0 AND (q.last_result = 'wrong' OR q.consecutive_correct = 0)")
@@ -158,9 +212,10 @@ def list_topic_questions(
     with db_cursor() as cur:
         cur.execute(
             f"""
-            SELECT q.*, t.name AS topic_name
+            SELECT q.*, t.name AS topic_name, d.filename AS source_doc_name
             FROM questions q
             JOIN topics t ON t.id = q.topic_id
+            LEFT JOIN documents d ON d.id = q.source_doc_id
             WHERE {where_sql}
             ORDER BY q.id ASC
             """,
@@ -314,3 +369,41 @@ def clear_question_error(question_id: int) -> Dict[str, Any]:
             (question_id,),
         )
     return {"cleared": True, "id": question_id}
+
+
+@router.post("/api/documents/{doc_id}/reset-stats")
+def reset_document_stats(doc_id: int, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    mode = (payload or {}).get("mode", "errors_only")
+    with db_cursor() as cur:
+        cur.execute("SELECT id FROM documents WHERE id = ?", (doc_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Documento no encontrado")
+
+        if mode == "errors_only":
+            cur.execute(
+                """
+                UPDATE questions
+                SET times_wrong = 0,
+                    times_answered = times_correct,
+                    last_result = CASE
+                        WHEN last_result = 'wrong' THEN (CASE WHEN times_correct > 0 THEN 'correct' ELSE NULL END)
+                        ELSE last_result
+                    END
+                WHERE source_doc_id = ?
+                """,
+                (doc_id,),
+            )
+        elif mode == "flags_only":
+            cur.execute("UPDATE questions SET is_flagged = 0 WHERE source_doc_id = ?", (doc_id,))
+        else:
+            cur.execute(
+                """
+                UPDATE questions
+                SET times_answered = 0, times_correct = 0, times_wrong = 0,
+                    consecutive_correct = 0, last_result = NULL, last_answered_at = NULL
+                WHERE source_doc_id = ?
+                """,
+                (doc_id,),
+            )
+        updated = cur.rowcount
+    return {"reset": True, "mode": mode, "updated_questions": updated}
